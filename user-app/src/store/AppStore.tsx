@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { authApi, localPhone, type ApiUser } from '../api/auth';
+import { loadSession, setSessionExpiredHandler } from '../api/client';
 import { ServiceKey } from '../theme';
 
 /* ------------------------------------------------------------------ Types */
@@ -90,12 +92,29 @@ function seedBookings(): Booking[] {
   ];
 }
 
+/* ------------------------------------------------------------- API mapping */
+
+/** Server keeps dates as YYYY-MM-DD; the app shows DD/MM/YYYY. */
+export const dobToApi = (dob: string) => {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dob);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+};
+const dobFromApi = (dob: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+};
+
+export function fromApiUser(u: ApiUser): User {
+  return { phone: localPhone(u.phone), name: u.name, gender: u.gender, dob: dobFromApi(u.dob), bloodGroup: u.bloodGroup, email: u.email };
+}
+
 /* ---------------------------------------------------------------- Context */
 
 type Store = State & {
   hydrated: boolean;
   completeOnboarding: () => void;
-  login: (phone: string) => void;
+  /** Called after the server verified the OTP. */
+  login: (user: ApiUser) => void;
   saveProfile: (u: Partial<User>) => void;
   logout: () => void;
   selectAddress: (id: string) => void;
@@ -127,9 +146,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    AsyncStorage.getItem(KEY)
-      .then((raw) => {
-        if (raw) setState({ ...INITIAL, ...JSON.parse(raw) });
+    Promise.all([AsyncStorage.getItem(KEY), loadSession()])
+      .then(([raw, session]) => {
+        const saved = raw ? { ...INITIAL, ...JSON.parse(raw) } : INITIAL;
+        // Signed in only while the server session exists (older demo builds stored just the phone).
+        setState(session ? saved : { ...saved, user: null });
       })
       .catch(() => {})
       .finally(() => setHydrated(true));
@@ -145,6 +166,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   const set = useCallback((fn: (s: State) => Partial<State>) => setState((s) => ({ ...s, ...fn(s) })), []);
 
+  // Session revoked on the server (blocked, signed out everywhere): drop the local sign-in.
+  useEffect(() => setSessionExpiredHandler(() => setState((s) => ({ ...s, user: null }))), []);
+
   const notify = useCallback(
     (n: Omit<Notice, 'id' | 'at' | 'read'>) =>
       set((s) => ({ notices: [{ ...n, id: String(Date.now() + Math.random()), at: Date.now(), read: false }, ...s.notices].slice(0, 40) })),
@@ -154,9 +178,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const actions = useMemo(
     () => ({
       completeOnboarding: () => set(() => ({ onboarded: true })),
-      login: (phone: string) =>
+      login: (u: ApiUser) =>
         set((s) => ({
-          user: s.user && s.user.phone === phone ? s.user : { phone, name: '', gender: '', dob: '', bloodGroup: '', email: '' },
+          user: fromApiUser(u),
           bookings: s.bookings.length ? s.bookings : seedBookings(),
           notices: s.notices.length
             ? s.notices
@@ -166,7 +190,10 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               ],
         })),
       saveProfile: (u: Partial<User>) => set((s) => ({ user: { ...(s.user as User), ...u } })),
-      logout: () => set(() => ({ user: null, medCart: {}, labCart: [], rxUploaded: false })),
+      logout: () => {
+        authApi.logout();
+        set(() => ({ user: null, medCart: {}, labCart: [], rxUploaded: false }));
+      },
       selectAddress: (id: string) => set(() => ({ addressId: id })),
       saveAddress: (a: Address) =>
         set((s) => ({ addresses: s.addresses.some((x) => x.id === a.id) ? s.addresses.map((x) => (x.id === a.id ? a : x)) : [...s.addresses, a] })),

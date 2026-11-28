@@ -1,5 +1,5 @@
 import { motion } from 'motion/react'
-import { siteConfig } from '@/config/site'
+import { useSiteConfig } from '@/context/SiteDataContext'
 import { cn } from '@/lib/cn'
 import Icon from './Icon'
 
@@ -11,6 +11,7 @@ import Icon from './Icon'
  * icon appears here.
  */
 export default function SocialIcons({ className, iconSize = 18 }) {
+  const siteConfig = useSiteConfig()
   const socials = siteConfig.socials
 
   if (!socials.length) return null

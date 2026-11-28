@@ -6,7 +6,7 @@ import Container from '@/components/ui/Container'
 import Icon from '@/components/ui/Icon'
 import Photo from '@/components/ui/Photo'
 import SectionHeading from '@/components/ui/SectionHeading'
-import { siteConfig } from '@/config/site'
+import { useFaqs, useServiceEnabled, useSiteConfig } from '@/context/SiteDataContext'
 import { cn } from '@/lib/cn'
 import CtaBand from '../components/common/CtaBand'
 import FaqAccordion from '../components/common/FaqAccordion'
@@ -20,7 +20,6 @@ import {
   LabReportCard,
   MedicineOrderCard,
 } from '../components/mockups/StatusCards'
-import { getFaqsForService } from '../data/faqs'
 import { getServiceBySlug, servicePath, services, TONES } from '../data/services'
 import NotFoundPage from './NotFoundPage'
 
@@ -35,8 +34,11 @@ const HERO_CARDS = {
 
 /** One template for every service page, driven by data/services.js. */
 export default function ServiceDetailPage() {
+  const siteConfig = useSiteConfig()
   const { slug } = useParams()
   const service = getServiceBySlug(slug)
+  const { getFaqsForService } = useFaqs()
+  const enabled = useServiceEnabled(slug)
 
   if (!service) return <NotFoundPage />
 
@@ -86,6 +88,16 @@ export default function ServiceDetailPage() {
           ) : null
         }
       >
+        {!enabled ? (
+          <p
+            role="status"
+            className="flex items-center gap-2 rounded-xl bg-warning-soft px-4 py-3 text-sm font-medium text-warning"
+          >
+            <Icon name="info" size={16} />
+            {service.name} is paused for now. Please check back soon or contact us for
+            help.
+          </p>
+        ) : null}
         {service.slug === 'ambulance' ? (
           <p className="flex items-center gap-2 text-sm text-ink-500">
             <Icon name="info" size={16} className="text-emergency-600" />

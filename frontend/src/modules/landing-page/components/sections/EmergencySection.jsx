@@ -6,7 +6,7 @@ import Container from '@/components/ui/Container'
 import Icon from '@/components/ui/Icon'
 import Photo from '@/components/ui/Photo'
 import SectionHeading from '@/components/ui/SectionHeading'
-import { siteConfig } from '@/config/site'
+import { useSiteConfig } from '@/context/SiteDataContext'
 import ambulanceImage from '../../assets/images/ambulance-pune.webp'
 import PulseLine from '../common/PulseLine'
 import LiveTrackingCard from '../mockups/LiveTrackingCard'
@@ -36,6 +36,7 @@ const POINTS = [
 ]
 
 export default function EmergencySection() {
+  const siteConfig = useSiteConfig()
   return (
     <section className="relative overflow-hidden bg-ink-950 py-20 text-white sm:py-28">
       <div aria-hidden="true" className="absolute inset-0 bg-dots-dark" />

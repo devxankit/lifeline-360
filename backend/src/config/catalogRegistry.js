@@ -1,0 +1,235 @@
+import { z } from 'zod'
+import * as M from '../models/catalog/index.js'
+
+/**
+ * The catalogue resources, in one place. Each entry drives:
+ *   - admin CRUD at  /api/v1/admin/catalog/:key   (validation = `schema`)
+ *   - public reads at /api/v1/public/catalog/:key (active items, `publicSort`)
+ *   - the full snapshot at /api/v1/public/catalog  (everything the User app needs)
+ * `refs` lists fields that must match the `code` of an item in another resource.
+ */
+
+const code = z
+  .string({ error: 'Enter a code' })
+  .trim()
+  .min(1, 'Enter a code')
+  .max(40)
+  .regex(/^[a-z0-9][a-z0-9_-]*$/i, 'Letters, numbers, - and _ only')
+const text = (max = 200) => z.string().trim().max(max).default('')
+const required = (label, max = 200) => z.string({ error: `Enter ${label}` }).trim().min(1, `Enter ${label}`).max(max)
+const money = z.coerce.number({ error: 'Enter an amount' }).min(0, 'Cannot be negative').max(10_000_000)
+const count = z.coerce.number().int().min(0).max(1_000_000).default(0)
+const strings = (max = 50) => z.array(z.string().trim().min(1).max(300)).max(max).default([])
+const url = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((v) => v === '' || v.startsWith('/api/v1/public/media/') || /^https:\/\/\S+$/.test(v), 'Upload an image or use an https:// link')
+  .default('')
+const location = z
+  .object({
+    lat: z.coerce.number().min(-90, 'Latitude is −90 to 90').max(90, 'Latitude is −90 to 90'),
+    lng: z.coerce.number().min(-180, 'Longitude is −180 to 180').max(180, 'Longitude is −180 to 180'),
+  })
+  .partial()
+  .optional()
+const common = { code, active: z.boolean().default(true), sortOrder: z.coerce.number().int().min(0).max(99999).default(0) }
+const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-']
+
+const priceNotAboveMrp = (v, ctx) => {
+  if (v.price > v.mrp) ctx.addIssue({ code: 'custom', path: ['price'], message: 'Price cannot be more than MRP' })
+}
+
+export const CATALOG = {
+  specialties: {
+    label: 'Specialty',
+    Model: M.Specialty,
+    schema: z.object({ ...common, label: required('a name', 80), role: text(80) }),
+    searchFields: ['code', 'label', 'role'],
+  },
+  doctors: {
+    label: 'Doctor',
+    Model: M.Doctor,
+    schema: z.object({
+      ...common,
+      name: required('the name', 100),
+      photoUrl: url,
+      specialty: code,
+      role: text(80),
+      degree: text(160),
+      experienceYears: z.coerce.number().int().min(0).max(70).default(0),
+      rating: z.coerce.number().min(0).max(5).default(0),
+      reviews: count,
+      feeClinic: money.default(0),
+      feeVideo: money.default(0),
+      clinic: text(160),
+      area: text(100),
+      city: text(80),
+      languages: strings(15),
+      about: text(2000),
+      availability: text(120),
+    }),
+    searchFields: ['code', 'name', 'clinic', 'area', 'city'],
+    filterFields: ['specialty'],
+    refs: { specialty: 'specialties' },
+  },
+  'medicine-categories': {
+    label: 'Medicine category',
+    Model: M.MedicineCategory,
+    schema: z.object({
+      ...common,
+      label: required('a name', 80),
+      tintBg: z.string().trim().regex(/^#[0-9a-f]{6}$/i, 'Use a colour like #FDECEC').default('#F2F4F3'),
+      tintFg: z.string().trim().regex(/^#[0-9a-f]{6}$/i, 'Use a colour like #D13238').default('#4A5170'),
+    }),
+    searchFields: ['code', 'label'],
+  },
+  medicines: {
+    label: 'Medicine',
+    Model: M.Medicine,
+    schema: z
+      .object({
+        ...common,
+        name: required('the name', 160),
+        category: code,
+        maker: text(100),
+        pack: text(100),
+        mrp: money,
+        price: money,
+        rx: z.boolean().default(false),
+        about: text(1000),
+        imageUrl: url,
+      })
+      .superRefine(priceNotAboveMrp),
+    searchFields: ['code', 'name', 'maker'],
+    filterFields: ['category', 'rx'],
+    refs: { category: 'medicine-categories' },
+  },
+  'lab-tests': {
+    label: 'Lab test',
+    Model: M.LabTest,
+    schema: z
+      .object({
+        ...common,
+        name: required('the name', 160),
+        kind: z.enum(['package', 'test']).default('test'),
+        testsCount: z.coerce.number().int().min(1).max(500).default(1),
+        price: money,
+        mrp: money,
+        turnaround: text(80),
+        sample: text(80),
+        preparation: text(120),
+        includes: strings(100),
+        homeCollection: z.boolean().default(true),
+      })
+      .superRefine(priceNotAboveMrp),
+    searchFields: ['code', 'name'],
+    filterFields: ['kind'],
+  },
+  'lab-slots': {
+    label: 'Collection slot',
+    Model: M.LabSlot,
+    schema: z.object({ ...common, label: required('the time window', 40) }),
+    searchFields: ['label'],
+  },
+  'nursing-services': {
+    label: 'Nursing service',
+    Model: M.NursingService,
+    schema: z.object({
+      ...common,
+      name: required('the name', 100),
+      short: text(160),
+      about: text(1000),
+      imageUrl: url,
+      packages: z
+        .array(z.object({ code, label: required('a package name', 80), price: money, note: text(120) }))
+        .min(1, 'Add at least one package')
+        .max(20)
+        .refine((list) => new Set(list.map((p) => p.code)).size === list.length, 'Package codes must be unique'),
+    }),
+    searchFields: ['code', 'name'],
+  },
+  'ambulance-types': {
+    label: 'Ambulance type',
+    Model: M.AmbulanceType,
+    schema: z
+      .object({
+        ...common,
+        name: required('the name', 80),
+        short: text(20),
+        note: text(300),
+        equipment: strings(30),
+        fareMin: money.default(0),
+        fareMax: money.default(0),
+        baseFare: money.default(0),
+        perKm: money.default(0),
+      })
+      .superRefine((v, ctx) => {
+        if (v.fareMax && v.fareMax < v.fareMin) ctx.addIssue({ code: 'custom', path: ['fareMax'], message: 'Must be at least the minimum fare' })
+      }),
+    searchFields: ['code', 'name'],
+  },
+  hospitals: {
+    label: 'Hospital',
+    Model: M.Hospital,
+    schema: z.object({
+      ...common,
+      name: required('the name', 160),
+      state: text(80),
+      city: required('the city', 80),
+      area: text(120),
+      address: text(300),
+      location,
+      phone: text(40),
+      beds: count,
+      specialities: strings(40),
+      emergency24x7: z.boolean().default(false),
+      bloodBank: z.boolean().default(false),
+      ayushman: z.boolean().default(false),
+    }),
+    searchFields: ['code', 'name', 'city', 'area', 'state'],
+    filterFields: ['city', 'state', 'ayushman'],
+    publicSort: { state: 1, city: 1, sortOrder: 1, name: 1 },
+  },
+  'blood-banks': {
+    label: 'Blood bank',
+    Model: M.BloodBank,
+    schema: z.object({
+      ...common,
+      name: required('the name', 160),
+      city: text(80),
+      area: text(120),
+      address: text(300),
+      location,
+      phone: text(40),
+      hours: text(80),
+      stock: z.record(z.enum(BLOOD_GROUPS), z.coerce.number().int().min(0).max(100000)).default({}),
+    }),
+    searchFields: ['code', 'name', 'city', 'area'],
+    filterFields: ['city'],
+  },
+  'membership-plans': {
+    label: 'Membership plan',
+    Model: M.MembershipPlan,
+    schema: z.object({
+      ...common,
+      name: required('the name', 60),
+      price: z.preprocess((v) => (v === '' || v === undefined ? null : v), z.coerce.number().min(0).max(1_000_000).nullable()),
+      cadence: text(40),
+      durationDays: z.coerce.number().int().min(1).max(3660).default(30),
+      description: text(300),
+      points: strings(20),
+      familyMembers: z.coerce.number().int().min(1).max(20).default(1),
+      featured: z.boolean().default(false),
+    }),
+    searchFields: ['code', 'name'],
+  },
+  'membership-benefits': {
+    label: 'Membership benefit',
+    Model: M.MembershipBenefit,
+    schema: z.object({ ...common, title: required('a title', 80), text: text(300), icon: text(40) }),
+    searchFields: ['code', 'title'],
+  },
+}
+
+export const CATALOG_KEYS = Object.keys(CATALOG)

@@ -61,3 +61,31 @@ export function requireResume(req, res, next) {
 
   next()
 }
+
+/**
+ * Admin image upload (banners, icons). Memory only — the controller stores the
+ * bytes in MongoDB. The real file type is checked from its first bytes in the
+ * controller; SVG is not accepted because it can carry script.
+ */
+export const uploadImage = multer({
+  storage,
+  limits: { fileSize: 2 * 1024 * 1024, files: 1 },
+  fileFilter(req, file, cb) {
+    if (['image/png', 'image/jpeg', 'image/webp'].includes(file.mimetype)) cb(null, true)
+    else cb(ApiError.validation('Please correct the highlighted fields.', { file: 'Upload a PNG, JPG or WebP image.' }))
+  },
+}).single('file')
+
+/**
+ * KYC document upload from the partner apps: a photo or PDF, up to 5 MB, held
+ * in memory. The real type is checked from the file's bytes before it is stored
+ * (services/partner.service.js).
+ */
+export const uploadDocument = multer({
+  storage,
+  limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 10 },
+  fileFilter(req, file, cb) {
+    if (['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'application/pdf'].includes(file.mimetype)) cb(null, true)
+    else cb(ApiError.validation('Please correct the highlighted fields.', { file: 'Upload a JPG, PNG, WebP or PDF' }))
+  },
+}).single('file')

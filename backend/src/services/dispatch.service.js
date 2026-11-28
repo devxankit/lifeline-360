@@ -1,0 +1,409 @@
+import AmbulanceBooking, { ACTIVE_STATUSES, TRIP_FLOW } from '../models/bookings/AmbulanceBooking.js'
+import DriverPresence from '../models/partners/DriverPresence.js'
+import { Partner } from '../models/partners/index.js'
+import { AmbulanceType, Hospital } from '../models/catalog/index.js'
+import User from '../models/auth/User.js'
+import { getSetting } from './settings.service.js'
+import { distanceKm, etaMinutes, isPoint } from './geo.js'
+import { emitToBooking, emitToOps, emitToUser } from '../sockets/index.js'
+import { ApiError } from '../utils/ApiError.js'
+
+/**
+ * Ambulance dispatch (Phase 5).
+ *
+ * A new booking is offered to ONE driver at a time — the nearest online,
+ * approved, free driver with the right ambulance type — for
+ * `ops.ambulanceRequestSeconds`. Decline or timeout moves on to the next
+ * driver; if nobody is left, the booking becomes `no_driver`. Accepting is an
+ * atomic update, so two drivers can never get the same trip.
+ *
+ * Timers live in this process (single server, localhost). On start-up
+ * `recoverDispatch()` re-schedules or re-offers anything left mid-offer.
+ */
+
+/** Driver's share until commission rules arrive in Phase 6. */
+const DRIVER_SHARE = 0.8
+/** A GPS fix older than this doesn't count for "nearest driver". */
+const STALE_LOCATION_MS = 3 * 60 * 1000
+
+const timers = new Map()
+const clearTimer = (bookingId) => {
+  clearTimeout(timers.get(String(bookingId)))
+  timers.delete(String(bookingId))
+}
+
+/* ------------------------------------------------------------- shapes */
+
+/**
+ * What each side sees. Personal phone numbers are not shared between customer
+ * and driver — calls will go through the masked-calling provider once it is
+ * configured; admins see them.
+ */
+export function bookingOut(b, viewer = 'customer') {
+  const base = {
+    id: b._id,
+    code: b.code,
+    status: b.status,
+    ambulanceType: b.ambulanceType,
+    ambulanceTypeName: b.ambulanceTypeName,
+    pickup: b.pickup,
+    hospital: b.hospital,
+    distanceKm: b.distanceKm,
+    fare: viewer === 'driver' ? { estimate: b.fare?.estimate, driverShare: b.fare?.driverShare ?? Math.round((b.fare?.estimate || 0) * DRIVER_SHARE) } : b.fare,
+    timeline: b.timeline,
+    createdAt: b.createdAt,
+    cancelReason: b.cancelReason,
+    cancelledBy: b.cancelledBy,
+  }
+  if (viewer === 'customer') {
+    return {
+      ...base,
+      patient: b.patient,
+      driver: b.driver ? { name: b.driverSnapshot?.name, plate: b.driverSnapshot?.plate, vehicleModel: b.driverSnapshot?.vehicleModel } : null,
+      driverLocation: b.driverLocation?.lat != null ? b.driverLocation : null,
+    }
+  }
+  if (viewer === 'driver') {
+    return { ...base, patient: { name: b.patient?.name, age: b.patient?.age, gender: b.patient?.gender, condition: b.patient?.condition }, paymentCollected: b.paymentCollected }
+  }
+  return { ...b.toObject?.() ?? b, id: b._id } // admin
+}
+
+const notifyAll = (b) => {
+  emitToUser(String(b.customer), 'booking:update', bookingOut(b, 'customer'))
+  emitToBooking(String(b._id), 'booking:update', bookingOut(b, 'customer'))
+  if (b.driver) emitToUser(String(b.driver), 'trip:update', bookingOut(b, 'driver'))
+  emitToOps('ops:booking', bookingOut(b, 'admin'))
+}
+
+/* ------------------------------------------------------------ pricing */
+
+/** Fare from the admin's ambulance-type prices: base + per km, kept inside the shown range. */
+export function estimateFare(type, km) {
+  const min = type.fareMin || 0
+  const max = type.fareMax || min
+  let estimate = min
+  if ((type.baseFare || type.perKm) && km != null) estimate = Math.round(type.baseFare + type.perKm * km * 1.3)
+  if (max) estimate = Math.min(Math.max(estimate, min), max)
+  return { estimate, min, max }
+}
+
+/* ------------------------------------------------------------ creating */
+
+async function newCode() {
+  for (let i = 0; i < 10; i++) {
+    const code = `LL-A-${Math.floor(10000 + Math.random() * 90000)}`
+    if (!(await AmbulanceBooking.exists({ code }))) return code
+  }
+  throw new ApiError(500, 'Could not create a booking code')
+}
+
+/** Shared by the customer app and admin "book on behalf". */
+export async function createBooking({ customerId, input, source = 'app' }) {
+  const type = await AmbulanceType.findOne({ code: input.ambulanceType, active: true }).lean()
+  if (!type) throw ApiError.validation('Please correct the highlighted fields.', { ambulanceType: 'Choose an ambulance type' })
+
+  let hospital = { name: input.hospitalName || '' }
+  if (input.hospital) {
+    const h = await Hospital.findOne({ code: input.hospital, active: true }).lean()
+    if (!h) throw ApiError.validation('Please correct the highlighted fields.', { hospital: 'Choose a hospital from the list' })
+    hospital = { code: h.code, name: h.name, address: [h.area, h.city].filter(Boolean).join(', '), location: isPoint(h.location) ? h.location : undefined }
+  }
+  const pickupLocation = isPoint(input.pickup.location) ? input.pickup.location : undefined
+  const km = distanceKm(pickupLocation, hospital.location)
+
+  const active = await AmbulanceBooking.exists({ customer: customerId, status: { $in: ACTIVE_STATUSES } })
+  if (active && source === 'app') throw new ApiError(409, 'You already have an ambulance on the way. Open it from Bookings.', { code: 'ACTIVE_BOOKING' })
+
+  const fare = estimateFare(type, km)
+  const booking = await AmbulanceBooking.create({
+    code: await newCode(),
+    customer: customerId,
+    ambulanceType: type.code,
+    ambulanceTypeName: type.name,
+    patient: input.patient || {},
+    pickup: { address: input.pickup.address, landmark: input.pickup.landmark || '', location: pickupLocation },
+    hospital,
+    distanceKm: km == null ? undefined : Math.round(km * 10) / 10,
+    fare: { ...fare, driverShare: Math.round(fare.estimate * DRIVER_SHARE) },
+    source,
+    timeline: [{ status: 'searching', by: source }],
+  })
+  emitToOps('ops:booking', bookingOut(booking, 'admin'))
+  dispatchNext(booking._id).catch((err) => console.error('[dispatch] start failed', err))
+  return booking
+}
+
+/* ------------------------------------------------------------ dispatch */
+
+/** Online, approved, free drivers with this ambulance type who haven't been asked yet — nearest first. */
+async function candidates(booking) {
+  const asked = new Set(booking.offers.map((o) => String(o.driver)))
+  const radius = Number(await getSetting('ops.maxDispatchRadiusKm')) || 15
+  const pickup = booking.pickup?.location
+  const fresh = new Date(Date.now() - STALE_LOCATION_MS)
+  const online = await DriverPresence.find({ online: true, ambulanceType: booking.ambulanceType, busyWith: null }).lean()
+  const approved = new Set(
+    (await Partner.find({ _id: { $in: online.map((p) => p.partner) }, status: 'approved' }).select('_id').lean()).map((p) => String(p._id))
+  )
+  return online
+    .filter((p) => approved.has(String(p.partner)) && !asked.has(String(p.user)))
+    .map((p) => {
+      const hasFix = isPoint(p.location) && p.locationAt > fresh
+      return { presence: p, km: hasFix ? distanceKm(pickup, p.location) : null }
+    })
+    .filter((c) => !isPoint(pickup) || c.km == null || c.km <= radius)
+    .sort((a, b) => (a.km ?? Infinity) - (b.km ?? Infinity) || new Date(b.presence.locationAt || 0) - new Date(a.presence.locationAt || 0))
+}
+
+/** Offer the booking to the next driver, or mark it no_driver. */
+export async function dispatchNext(bookingId) {
+  const booking = await AmbulanceBooking.findById(bookingId)
+  if (!booking || booking.status !== 'searching') return
+  const seconds = Number(await getSetting('ops.ambulanceRequestSeconds')) || 30
+
+  for (const { presence, km } of await candidates(booking)) {
+    // Reserve the driver so they can't get two offers at once.
+    const reserved = await DriverPresence.findOneAndUpdate({ _id: presence._id, online: true, busyWith: null }, { busyWith: booking._id })
+    if (!reserved) continue
+
+    const expiresAt = new Date(Date.now() + seconds * 1000)
+    const updated = await AmbulanceBooking.findOneAndUpdate(
+      { _id: booking._id, status: 'searching' },
+      {
+        offer: { driver: presence.user, expiresAt },
+        $push: { offers: { driver: presence.user, distanceKm: km == null ? undefined : Math.round(km * 10) / 10, offeredAt: new Date() } },
+      },
+      { returnDocument: 'after' }
+    )
+    if (!updated) {
+      await DriverPresence.updateOne({ _id: presence._id, busyWith: booking._id }, { busyWith: null })
+      return
+    }
+    emitToUser(String(presence.user), 'offer:new', {
+      ...bookingOut(updated, 'driver'),
+      offer: { expiresAt, seconds, distanceToPickupKm: km == null ? null : Math.round(km * 10) / 10, etaMinutes: etaMinutes(km) },
+    })
+    emitToOps('ops:booking', bookingOut(updated, 'admin'))
+    clearTimer(booking._id)
+    timers.set(String(booking._id), setTimeout(() => endOffer(booking._id, presence.user, 'timeout').catch(console.error), seconds * 1000 + 500))
+    return
+  }
+
+  const none = await AmbulanceBooking.findOneAndUpdate(
+    { _id: booking._id, status: 'searching' },
+    { status: 'no_driver', $unset: { offer: 1 }, $push: { timeline: { status: 'no_driver', by: 'system' } } },
+    { returnDocument: 'after' }
+  )
+  if (none) notifyAll(none)
+}
+
+/** Close the current offer (declined / timed out / driver went offline) and move on. */
+export async function endOffer(bookingId, driverId, response, reason = '') {
+  const booking = await AmbulanceBooking.findOneAndUpdate(
+    { _id: bookingId, status: 'searching', 'offer.driver': driverId },
+    { $unset: { offer: 1 } },
+    { returnDocument: 'after' }
+  )
+  if (!booking) return false
+  clearTimer(bookingId)
+  await AmbulanceBooking.updateOne(
+    { _id: bookingId },
+    { $set: { 'offers.$[o].response': response, 'offers.$[o].reason': reason, 'offers.$[o].at': new Date() } },
+    { arrayFilters: [{ 'o.driver': driverId, 'o.response': { $exists: false } }] }
+  )
+  await DriverPresence.updateOne({ user: driverId, busyWith: bookingId }, { busyWith: null })
+  if (response === 'timeout') emitToUser(String(driverId), 'offer:expired', { id: bookingId })
+  await dispatchNext(bookingId)
+  return true
+}
+
+async function assignDriver(bookingId, driverId, filter, by) {
+  const [partner, user] = await Promise.all([
+    Partner.findOne({ user: driverId, role: 'driver', status: 'approved' }).lean(),
+    User.findById(driverId).select('phone name').lean(),
+  ])
+  if (!partner) throw new ApiError(403, 'Driver is not approved', { code: 'NOT_APPROVED' })
+  const booking = await AmbulanceBooking.findOneAndUpdate(
+    { _id: bookingId, ...filter },
+    {
+      status: 'accepted',
+      driver: driverId,
+      driverPartner: partner._id,
+      driverSnapshot: { name: partner.displayName, phone: user?.phone, plate: partner.details?.vehicle?.plate, vehicleModel: partner.details?.vehicle?.model },
+      $unset: { offer: 1 },
+      $push: { timeline: { status: 'accepted', by } },
+    },
+    { returnDocument: 'after' }
+  )
+  return booking
+}
+
+/** Driver accepts their current offer. Only works while the offer is theirs and not expired. */
+export async function acceptOffer(driverId, bookingId) {
+  const booking = await assignDriver(bookingId, driverId, { status: 'searching', 'offer.driver': driverId, 'offer.expiresAt': { $gt: new Date() } }, 'driver')
+  if (!booking) throw new ApiError(409, 'This request is no longer available.', { code: 'OFFER_GONE' })
+  clearTimer(bookingId)
+  await AmbulanceBooking.updateOne(
+    { _id: bookingId },
+    { $set: { 'offers.$[o].response': 'accepted', 'offers.$[o].at': new Date() } },
+    { arrayFilters: [{ 'o.driver': driverId, 'o.response': { $exists: false } }] }
+  )
+  notifyAll(booking)
+  return booking
+}
+
+/** Admin assigns an online, free driver directly (no offer step). */
+export async function adminAssign(bookingId, driverId) {
+  const reserved = await DriverPresence.findOneAndUpdate({ user: driverId, online: true, busyWith: null }, { busyWith: bookingId })
+  if (!reserved) throw new ApiError(409, 'That driver is offline or busy', { code: 'DRIVER_BUSY' })
+  // Withdraw any live offer to someone else first.
+  const current = await AmbulanceBooking.findById(bookingId).select('offer status').lean()
+  if (current?.offer?.driver) {
+    await AmbulanceBooking.updateOne({ _id: bookingId }, { $unset: { offer: 1 } })
+    await DriverPresence.updateOne({ user: current.offer.driver, busyWith: bookingId }, { busyWith: null })
+    emitToUser(String(current.offer.driver), 'offer:withdrawn', { id: bookingId })
+  }
+  clearTimer(bookingId)
+  const booking = await assignDriver(bookingId, driverId, { status: { $in: ['searching', 'no_driver'] } }, 'admin')
+  if (!booking) {
+    await DriverPresence.updateOne({ user: driverId, busyWith: bookingId }, { busyWith: null })
+    throw new ApiError(409, 'This booking can no longer be assigned', { code: 'NOT_ASSIGNABLE' })
+  }
+  emitToUser(String(driverId), 'trip:assigned', bookingOut(booking, 'driver'))
+  notifyAll(booking)
+  return booking
+}
+
+/** Driver moves the trip to its next stage. Completing frees the driver. */
+export async function advanceTrip(driverId, bookingId, { paymentCollected } = {}) {
+  const current = await AmbulanceBooking.findOne({ _id: bookingId, driver: driverId })
+  if (!current) throw new ApiError(404, 'Trip not found')
+  const i = TRIP_FLOW.indexOf(current.status)
+  if (i === -1 || i === TRIP_FLOW.length - 1) throw new ApiError(409, 'This trip is already closed', { code: 'TRIP_CLOSED' })
+  const next = TRIP_FLOW[i + 1]
+  const update = { status: next, $push: { timeline: { status: next, by: 'driver' } } }
+  if (next === 'completed') {
+    update['fare.final'] = current.fare?.estimate
+    update['fare.driverShare'] = Math.round((current.fare?.estimate || 0) * DRIVER_SHARE)
+    update.paymentCollected = Boolean(paymentCollected)
+  }
+  // Conditional on the current status, so a double tap can't skip a stage.
+  const booking = await AmbulanceBooking.findOneAndUpdate({ _id: bookingId, driver: driverId, status: current.status }, update, { returnDocument: 'after' })
+  if (!booking) throw new ApiError(409, 'The trip changed — refresh and try again', { code: 'STALE' })
+  if (next === 'completed') await DriverPresence.updateOne({ user: driverId, busyWith: bookingId }, { busyWith: null })
+  notifyAll(booking)
+  return booking
+}
+
+/** Cancel by customer (before the patient is on board) or admin (any active trip). */
+export async function cancelBooking(bookingId, { by, reason = '', customerId } = {}) {
+  const allowed = by === 'customer' ? ['searching', 'accepted', 'arrived', 'no_driver'] : [...ACTIVE_STATUSES, 'no_driver']
+  const filter = { _id: bookingId, status: { $in: allowed } }
+  if (customerId) filter.customer = customerId
+  const before = await AmbulanceBooking.findOne(filter).select('offer driver status').lean()
+  if (!before) {
+    const exists = await AmbulanceBooking.exists(customerId ? { _id: bookingId, customer: customerId } : { _id: bookingId })
+    if (!exists) throw new ApiError(404, 'Booking not found')
+    throw new ApiError(409, by === 'customer' ? 'The patient is already on board — call support to change this trip.' : 'This booking is already closed', { code: 'NOT_CANCELLABLE' })
+  }
+  const booking = await AmbulanceBooking.findOneAndUpdate(
+    { _id: bookingId, status: before.status },
+    { status: 'cancelled', cancelledBy: by, cancelReason: reason, $unset: { offer: 1 }, $push: { timeline: { status: 'cancelled', by, note: reason } } },
+    { returnDocument: 'after' }
+  )
+  if (!booking) throw new ApiError(409, 'The booking changed — refresh and try again', { code: 'STALE' })
+  clearTimer(bookingId)
+  const freed = before.driver || before.offer?.driver
+  if (freed) {
+    await DriverPresence.updateOne({ user: freed, busyWith: bookingId }, { busyWith: null })
+    emitToUser(String(freed), before.driver ? 'trip:cancelled' : 'offer:withdrawn', { id: bookingId, reason })
+  }
+  notifyAll(booking)
+  return booking
+}
+
+/** Customer retries a no_driver booking (asks everyone again). */
+export async function retryDispatch(bookingId, customerId) {
+  const booking = await AmbulanceBooking.findOneAndUpdate(
+    { _id: bookingId, customer: customerId, status: 'no_driver' },
+    { status: 'searching', offers: [], $push: { timeline: { status: 'searching', by: 'customer', note: 'retry' } } },
+    { returnDocument: 'after' }
+  )
+  if (!booking) throw new ApiError(409, 'This booking can’t be retried', { code: 'NOT_RETRYABLE' })
+  emitToOps('ops:booking', bookingOut(booking, 'admin'))
+  await dispatchNext(booking._id)
+  return AmbulanceBooking.findById(booking._id)
+}
+
+/* ------------------------------------------------------------ drivers */
+
+/** Online / offline. Going offline with a pending offer counts as declining it; not allowed mid-trip. */
+export async function setOnline(user, online) {
+  const partner = await Partner.findOne({ user: user._id, role: 'driver' }).lean()
+  if (!partner || partner.status !== 'approved') throw new ApiError(403, 'Your account must be approved before you can go online', { code: 'NOT_APPROVED' })
+  const presence = await DriverPresence.findOneAndUpdate(
+    { user: user._id },
+    { $setOnInsert: { user: user._id, partner: partner._id } },
+    { upsert: true, returnDocument: 'after' }
+  )
+  if (!online && presence.busyWith) {
+    const b = await AmbulanceBooking.findById(presence.busyWith).select('status offer').lean()
+    if (b && b.status !== 'searching') throw new ApiError(409, 'Finish your current trip before going offline', { code: 'ON_TRIP' })
+    if (b?.offer?.driver && String(b.offer.driver) === String(user._id)) await endOffer(b._id, user._id, 'declined', 'went offline')
+  }
+  presence.online = online
+  presence.ambulanceType = partner.details?.vehicle?.type
+  presence.onlineSince = online ? (presence.onlineSince ?? new Date()) : null
+  await presence.save()
+  emitToOps('ops:driver', { user: String(user._id), name: partner.displayName, online, location: presence.location, busyWith: presence.busyWith })
+  if (online) setImmediate(() => offerWaitingBookings().catch(console.error))
+  return presence
+}
+
+/** GPS update (REST or socket). Forwards to the trip's watchers while on a trip. */
+export async function updateLocation(userId, loc) {
+  const point = { lat: Number(loc?.lat), lng: Number(loc?.lng) }
+  if (!isPoint(point)) throw new ApiError(422, 'Invalid location')
+  const presence = await DriverPresence.findOneAndUpdate(
+    { user: userId, online: true },
+    { location: { ...point, heading: Number(loc.heading) || undefined, accuracy: Number(loc.accuracy) || undefined }, locationAt: new Date() },
+    { returnDocument: 'after' }
+  )
+  if (!presence) return null
+  if (presence.busyWith) {
+    const b = await AmbulanceBooking.findOneAndUpdate(
+      { _id: presence.busyWith, driver: userId, status: { $in: ['accepted', 'arrived', 'on_board', 'reached'] } },
+      { driverLocation: { ...point, at: new Date() } },
+      { returnDocument: 'after' }
+    ).select('_id pickup hospital status')
+    if (b) {
+      const target = b.status === 'accepted' ? b.pickup?.location : b.hospital?.location
+      const km = distanceKm(point, target)
+      emitToBooking(String(b._id), 'driver:location', { ...point, at: new Date(), etaMinutes: etaMinutes(km), distanceKm: km == null ? null : Math.round(km * 10) / 10 })
+    }
+  }
+  emitToOps('ops:driver', { user: String(userId), online: true, location: point, busyWith: presence.busyWith })
+  return presence
+}
+
+/** When a driver comes online, give waiting (searching without an offer) bookings another go. */
+async function offerWaitingBookings() {
+  const waiting = await AmbulanceBooking.find({ status: 'searching', 'offer.driver': { $exists: false } }).select('_id').lean()
+  for (const b of waiting) await dispatchNext(b._id)
+}
+
+/** On server start: re-arm offer timers and restart stalled searches. */
+export async function recoverDispatch() {
+  const searching = await AmbulanceBooking.find({ status: 'searching' }).lean()
+  for (const b of searching) {
+    if (b.offer?.driver && b.offer.expiresAt > new Date()) {
+      timers.set(String(b._id), setTimeout(() => endOffer(b._id, b.offer.driver, 'timeout').catch(console.error), b.offer.expiresAt - Date.now() + 500))
+    } else if (b.offer?.driver) {
+      await endOffer(b._id, b.offer.driver, 'timeout')
+    } else {
+      await dispatchNext(b._id)
+    }
+  }
+  if (searching.length) console.log(`[dispatch] recovered ${searching.length} searching booking(s)`)
+}

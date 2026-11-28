@@ -41,7 +41,7 @@ export async function sendMail(message) {
 async function sendViaSmtp(message) {
   await getSmtpTransport().sendMail({
     from: env.mail.from,
-    to: env.mail.to,
+    to: message.to ?? env.mail.to,
     replyTo: message.replyTo,
     subject: message.subject,
     text: message.text,
@@ -61,7 +61,7 @@ async function sendViaResend(message) {
     },
     body: JSON.stringify({
       from: env.mail.from,
-      to: env.mail.to,
+      to: message.to ?? env.mail.to,
       reply_to: message.replyTo,
       subject: message.subject,
       text: message.text,
@@ -94,7 +94,7 @@ function sendViaConsole(message) {
       '',
       '─'.repeat(72),
       '[mail:console] Email NOT sent — no mail provider configured.',
-      `To:      ${env.mail.to.join(', ')}`,
+      `To:      ${[].concat(message.to ?? env.mail.to).join(', ')}`,
       `From:    ${env.mail.from}`,
       `ReplyTo: ${message.replyTo ?? '—'}`,
       `Subject: ${message.subject}`,

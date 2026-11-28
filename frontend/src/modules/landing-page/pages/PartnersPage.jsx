@@ -9,13 +9,12 @@ import Container from '@/components/ui/Container'
 import Icon from '@/components/ui/Icon'
 import SectionHeading from '@/components/ui/SectionHeading'
 import { EASE_OUT } from '@/components/motion/variants'
-import { siteConfig } from '@/config/site'
+import { useFaqs, useSiteConfig } from '@/context/SiteDataContext'
 import { cn } from '@/lib/cn'
 import partnersPhone from '../assets/images/partners-phone.webp'
 import FaqAccordion from '../components/common/FaqAccordion'
 import PageHero from '../components/common/PageHero'
 import PartnerForm from '../components/forms/PartnerForm'
-import { getFaqCategory } from '../data/faqs'
 import { onboardingSteps, partnerTypes } from '../data/partners'
 import { TONES } from '../data/services'
 
@@ -26,6 +25,8 @@ const NEXT_STEPS = [
 ]
 
 export default function PartnersPage() {
+  const { getFaqItems } = useFaqs()
+  const siteConfig = useSiteConfig()
   const prefersReducedMotion = useReducedMotion()
   const [activeId, setActiveId] = useState(partnerTypes[0].id)
   const [formType, setFormType] = useState('')
@@ -291,7 +292,7 @@ export default function PartnersPage() {
             <SectionHeading eyebrow="FAQs" title="Partner questions" />
           </div>
           <Reveal delay={0.1} className="lg:col-span-8">
-            <FaqAccordion items={getFaqCategory('partners').items} />
+            <FaqAccordion items={getFaqItems('partners')} />
           </Reveal>
         </Container>
       </section>

@@ -1,10 +1,10 @@
+import { useWebsiteFlags } from '@/context/SiteDataContext'
 import { useEffect, useState } from 'react'
 import Seo from '@/components/seo/Seo'
 import Badge from '@/components/ui/Badge'
 import Container from '@/components/ui/Container'
 import Icon from '@/components/ui/Icon'
 import { cn } from '@/lib/cn'
-import { legalLastUpdated } from '../../data/legal'
 import PageHero from './PageHero'
 
 /**
@@ -14,6 +14,7 @@ import PageHero from './PageHero'
  * @param {{title: string, intro: string, sections: Array}} props.doc
  */
 export default function LegalDocument({ doc, description }) {
+  const { legalDraft } = useWebsiteFlags()
   const [activeId, setActiveId] = useState(doc.sections[0]?.id)
 
   useEffect(() => {
@@ -48,12 +49,14 @@ export default function LegalDocument({ doc, description }) {
         <div className="flex flex-wrap items-center gap-3">
           <Badge variant="neutral">
             <Icon name="clock" size={13} />
-            Last updated {legalLastUpdated}
+            Last updated {doc.lastUpdated}
           </Badge>
-          <Badge variant="warning">
-            <Icon name="info" size={13} />
-            Draft: to be finalised with legal counsel before launch
-          </Badge>
+          {legalDraft ? (
+            <Badge variant="warning">
+              <Icon name="info" size={13} />
+              Draft: to be finalised with legal counsel before launch
+            </Badge>
+          ) : null}
         </div>
       </PageHero>
 

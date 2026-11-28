@@ -5,24 +5,14 @@ import SelectField from '@/components/forms/SelectField'
 import Button from '@/components/ui/Button'
 import Icon from '@/components/ui/Icon'
 import { cn } from '@/lib/cn'
-import {
-  cities,
-  cityCentre,
-  citiesInState,
-  DEFAULT_LOCATION,
-  hospitals,
-  isSampleDirectory,
-  PMJAY_HOSPITAL_SEARCH_URL,
-  states,
-} from '../../data/hospitals'
+import { useAyushmanDirectory, useWebsiteFlags } from '@/context/SiteDataContext'
+import { PMJAY_HOSPITAL_SEARCH_URL } from '../../data/hospitals'
 import { distanceKm } from '../../utils/geo'
 import BookingDialog from './BookingDialog'
 import HospitalCard from './HospitalCard'
 import HospitalMap from './HospitalMap'
 
 const ALL_CITIES = 'all'
-
-const STATE_OPTIONS = states.map((state) => ({ value: state, label: state }))
 
 const GEO_MESSAGES = {
   locating: 'Finding your location…',
@@ -42,8 +32,19 @@ const GEO_MESSAGES = {
  */
 export default function HospitalLocator() {
   const prefersReducedMotion = useReducedMotion()
-  const [stateName, setStateName] = useState(DEFAULT_LOCATION.state)
-  const [city, setCity] = useState(DEFAULT_LOCATION.city)
+  const { hospitals, cities, states, defaultLocation, citiesInState, cityCentre } =
+    useAyushmanDirectory()
+  const { sampleDirectory: isSampleDirectory } = useWebsiteFlags()
+  const [picked, setPicked] = useState(null)
+  // Until the visitor picks a place, follow the directory's default (it can change once the API answers).
+  const stateName = picked?.state ?? defaultLocation.state
+  const city = picked?.city ?? defaultLocation.city
+  const setCity = (next) =>
+    setPicked((p) => ({ state: p?.state ?? stateName, city: next }))
+  const STATE_OPTIONS = useMemo(
+    () => states.map((state) => ({ value: state, label: state })),
+    [states]
+  )
   const [query, setQuery] = useState('')
   const [userCoords, setUserCoords] = useState(null)
   const [geoStatus, setGeoStatus] = useState('idle')
@@ -56,14 +57,14 @@ export default function HospitalLocator() {
       { value: ALL_CITIES, label: 'All cities' },
       ...citiesInState(stateName).map((name) => ({ value: name, label: name })),
     ],
-    [stateName]
+    [stateName, citiesInState]
   )
 
   const origin = useMemo(() => {
     if (userCoords) return { coords: userCoords, label: 'you' }
     const centre = city === ALL_CITIES ? null : cityCentre(city)
     return centre ? { coords: centre, label: `${city} centre` } : null
-  }, [userCoords, city])
+  }, [userCoords, city, cityCentre])
 
   const results = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -83,7 +84,7 @@ export default function HospitalLocator() {
         distance: origin ? distanceKm(origin.coords, hospital.coords) : null,
       }))
       .sort((a, b) => (origin ? a.distance - b.distance : a.name.localeCompare(b.name)))
-  }, [stateName, city, query, origin])
+  }, [hospitals, stateName, city, query, origin])
 
   // Highlight the nearest result until the visitor points at another one.
   const highlightedId = results.some((hospital) => hospital.id === activeId)
@@ -93,8 +94,7 @@ export default function HospitalLocator() {
 
   const changeState = (event) => {
     const next = event.target.value
-    setStateName(next)
-    setCity(citiesInState(next)[0] ?? ALL_CITIES)
+    setPicked({ state: next, city: citiesInState(next)[0] ?? ALL_CITIES })
   }
 
   const locateMe = () => {
@@ -111,8 +111,7 @@ export default function HospitalLocator() {
           (a, b) => distanceKm(here, a.centre) - distanceKm(here, b.centre)
         )[0]
         setUserCoords(here)
-        setStateName(nearest.state)
-        setCity(nearest.city)
+        setPicked({ state: nearest.state, city: nearest.city })
         setGeoStatus('granted')
       },
       (error) =>

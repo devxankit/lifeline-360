@@ -1,47 +1,122 @@
 import mongoose from 'mongoose'
-import { env } from '../config/env.js'
-import User from '../models/User.js'
+import { env, isProduction } from '../config/env.js'
+import { DEFAULT_ROLES } from '../config/permissions.js'
+import AdminRole from '../models/auth/AdminRole.js'
+import AdminUser from '../models/auth/AdminUser.js'
+import User from '../models/auth/User.js'
+import Faq from '../models/content/Faq.js'
+import LegalPage from '../models/content/LegalPage.js'
+import Zone from '../models/content/Zone.js'
+import { SERVICE_KEYS } from '../config/settingsRegistry.js'
+import { readFileSync } from 'node:fs'
+import { CATALOG } from '../config/catalogRegistry.js'
+import { KycDocType } from '../models/partners/index.js'
 
+/** The website's original FAQs and legal pages (exported by frontend/scripts/exportContent.js). */
+const websiteContent = JSON.parse(readFileSync(new URL('./seed-data/website-content.json', import.meta.url), 'utf8'))
+/** Starter catalogue: the User app's demo data + the website's hospital directory and membership plans. */
+const catalogSeed = JSON.parse(readFileSync(new URL('./seed-data/catalog.json', import.meta.url), 'utf8'))
+
+/**
+ * Idempotent: safe to run on every deploy.
+ *  - Creates missing default admin roles (never overwrites ones edited in the panel).
+ *  - Creates the first Super Admin from SEED_ADMIN_* if none exists.
+ *  - Loads the website's FAQs and legal pages, a starter zone and the starter
+ *    catalogue, only when those collections are empty (so edits made in the admin panel are never overwritten).
+ *  - Development only: demo app accounts for each app.
+ */
 export async function seedDatabase() {
-  try {
-    await mongoose.connect(env.mongodbUri)
-    console.log('🌱 Connected to MongoDB for Seeding...')
+  if (!env.mongodbUri) throw new Error("MONGODB_URI is not set in backend/.env")
+  await mongoose.connect(env.mongodbUri, { serverSelectionTimeoutMS: 10000 })
+  console.log('🌱 Connected to MongoDB for seeding')
 
-    // Seed / Ensure Admin User
-    let admin = await User.findOne({ email: 'admin@example.com' })
-    if (!admin) {
-      await User.create({
-        name: 'Super Admin',
-        email: 'admin@example.com',
-        password: 'Admin@123456',
-        role: 'admin',
-      })
-      console.log('✅ Default Admin User created (Email: admin@example.com, Pass: Admin@123456)')
-    } else {
-      admin.password = 'Admin@123456'
-      admin.role = 'admin'
-      await admin.save()
-      console.log('✅ Default Admin User verified (Email: admin@example.com, Pass: Admin@123456)')
-    }
-
-    // Seed Standard Demo User
-    let demoUser = await User.findOne({ email: 'user@example.com' })
-    if (!demoUser) {
-      await User.create({
-        name: 'Demo User',
-        email: 'user@example.com',
-        password: 'User@123456',
-        role: 'user',
-      })
-      console.log('✅ Demo User created (Email: user@example.com, Pass: User@123456)')
-    }
-
-    console.log('🎉 Seeding Complete Successfully!')
-  } catch (error) {
-    console.error('❌ Seeding Error:', error)
+  for (const role of DEFAULT_ROLES) {
+    const result = await AdminRole.updateOne({ key: role.key }, { $setOnInsert: role }, { upsert: true })
+    if (result.upsertedCount) console.log(`✅ Role created: ${role.name}`)
   }
+
+  const superRole = await AdminRole.findOne({ key: 'super_admin' })
+  const hasSuperAdmin = await AdminUser.exists({ role: superRole._id })
+  if (!hasSuperAdmin) {
+    const { name, email, password } = env.seedAdmin
+    if (isProduction && password === 'Admin@123456') {
+      throw new Error('Set SEED_ADMIN_PASSWORD before seeding production')
+    }
+    await AdminUser.create({ name, email, password, role: superRole._id })
+    console.log(`✅ Super Admin created: ${email}  (change the password after first sign-in)`)
+  } else {
+    console.log('ℹ️  Super Admin already exists — left unchanged')
+  }
+
+  if (!(await Faq.exists({ audience: 'web' }))) {
+    let order = 0
+    const docs = websiteContent.faqCategories.flatMap((cat) =>
+      cat.items.map((item) => ({
+        audience: 'web',
+        category: cat.id,
+        categoryLabel: cat.label,
+        question: item.q,
+        answer: item.a,
+        featured: Boolean(item.featured),
+        services: item.services || [],
+        sortOrder: (order += 10),
+      }))
+    )
+    await Faq.insertMany(docs)
+    console.log(`✅ Website FAQs loaded: ${docs.length}`)
+  }
+
+  for (const page of websiteContent.legal) {
+    const result = await LegalPage.updateOne({ slug: page.slug }, { $setOnInsert: page }, { upsert: true })
+    if (result.upsertedCount) console.log(`✅ Legal page loaded: ${page.title}`)
+  }
+
+  if (!(await Zone.exists({}))) {
+    await Zone.create({
+      name: 'New Delhi — Central',
+      city: 'New Delhi',
+      state: 'Delhi',
+      pincodes: ['110001', '110002', '110003', '110005', '110055'],
+      services: SERVICE_KEYS.map((s) => s.key),
+      notes: 'Starter zone — edit or replace in Admin → Zones & service areas.',
+    })
+    console.log('✅ Starter zone created (New Delhi — Central)')
+  }
+
+  for (const [key, items] of Object.entries(catalogSeed)) {
+    const { Model, schema, label } = CATALOG[key]
+    if (await Model.exists({})) continue
+    await Model.insertMany(items.map((item) => schema.parse(item)))
+    console.log(`✅ Catalogue loaded: ${items.length} × ${label.toLowerCase()}`)
+  }
+
+  if (!(await KycDocType.exists({}))) {
+    const docs = JSON.parse(readFileSync(new URL('./seed-data/kyc-doc-types.json', import.meta.url), 'utf8'))
+    await KycDocType.insertMany(docs)
+    console.log(`✅ KYC document types loaded: ${docs.length}`)
+  }
+
+  if (!isProduction) {
+    const demo = [
+      { phone: '+919000000001', name: 'Demo Customer', roles: ['customer'] },
+      { phone: '+919000000002', name: 'Demo Driver', roles: ['driver'] },
+      { phone: '+919000000003', name: 'Demo Vendor', roles: ['vendor'] },
+      { phone: '+919000000004', name: 'Demo Caretaker', roles: ['caretaker'] },
+    ]
+    for (const user of demo) {
+      await User.updateOne({ phone: user.phone }, { $setOnInsert: { ...user, profileCompleted: true } }, { upsert: true })
+    }
+    console.log('✅ Demo app accounts: +91 90000 0000[1-4] (customer, driver, vendor, caretaker)')
+  }
+
+  console.log('🎉 Seeding complete')
 }
 
 if (process.argv[1] && process.argv[1].endsWith('seed.js')) {
-  seedDatabase().then(() => mongoose.disconnect())
+  seedDatabase()
+    .catch((err) => {
+      console.error('❌ Seeding error:', err.message)
+      process.exitCode = 1
+    })
+    .finally(() => mongoose.disconnect())
 }

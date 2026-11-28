@@ -1,24 +1,39 @@
 import React, { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CheckCircle2, HeartPulse, Pill } from 'lucide-react-native';
 import { AppBar, Button, Field, LifelineMark, T, Wordmark, colors, radius, service } from '../../ui';
-import { usePartnerStore } from '../../store/PartnerStore';
+import { sessionFromServer, usePartnerStore } from '../../store/PartnerStore';
+import { partnerApi } from '../../api/partner';
 import { PartnerRole } from '../../store/types';
 import { homeRouteFor } from '../../navigation/routes';
 import { OtpBoxes } from '../../components/partner';
+import { authApi } from '../../api/auth';
+import { ApiError } from '../../api/client';
 
 /* ------------------------------------------------------------------ Splash */
 
 export function SplashScreen() {
   const nav = useNavigation<any>();
-  const { hydrated, session } = usePartnerStore();
+  const { hydrated, session, dispatch } = usePartnerStore();
 
   useEffect(() => {
     if (!hydrated) return;
-    const t = setTimeout(() => nav.reset({ index: 0, routes: [{ name: homeRouteFor(session) }] }), 900);
-    return () => clearTimeout(t);
+    let cancelled = false;
+    const minDelay = new Promise<void>((r) => setTimeout(() => r(), 900));
+    // Signed in: ask the server where onboarding stands (approved, sent back, suspended…), capped at 4 s.
+    const latest = session.isLoggedIn
+      ? Promise.race([partnerApi.me().catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 4000))])
+      : Promise.resolve(null);
+    Promise.all([latest, minDelay]).then(([kyc]) => {
+      if (cancelled) return;
+      if (kyc) dispatch({ type: 'KYC_SYNC', kyc, now: Date.now() });
+      nav.reset({ index: 0, routes: [{ name: homeRouteFor(kyc ? sessionFromServer(session, kyc) : session) }] });
+    });
+    return () => {
+      cancelled = true;
+    };
     // Route once, with the session as it was loaded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated]);
@@ -40,26 +55,38 @@ export function SplashScreen() {
 
 /* ------------------------------------------------------------------- Login */
 
-const DEMO_ACCOUNTS = [
-  { phone: '9876543210', label: 'Pharmacy', Icon: Pill, tint: service.medicine },
-  { phone: '9845011223', label: 'Caretaker', Icon: HeartPulse, tint: service.nursing },
-];
-
 export function LoginScreen() {
   const nav = useNavigation<any>();
   const insets = useSafeAreaInsets();
-  const { dispatch } = usePartnerStore();
+  const { session, dispatch } = usePartnerStore();
   const [phone, setPhone] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const submit = () => {
+  const submit = async () => {
     const clean = phone.replace(/\D/g, '');
     if (!/^[6-9]\d{9}$/.test(clean)) {
       setError('Enter a valid 10-digit mobile number');
       return;
     }
+    setError('');
+    setBusy(true);
+    let resendAfter = 30;
+    try {
+      resendAfter = (await authApi.sendOtp(clean)).data.resendAfter;
+    } catch (e) {
+      const err = e as ApiError;
+      if (err.code !== 'OTP_COOLDOWN') {
+        setError(err.fieldErrors?.phone || err.message);
+        setBusy(false);
+        return;
+      }
+    }
+    setBusy(false);
+    // A different number on this phone starts with a clean slate.
+    if (session.phone && session.phone !== clean) dispatch({ type: 'LOGOUT', now: Date.now() });
     dispatch({ type: 'LOGIN_PHONE', phone: clean });
-    nav.navigate('Otp', { phone: clean });
+    nav.navigate('Otp', { phone: clean, resendAfter });
   };
 
   return (
@@ -102,36 +129,7 @@ export function LoginScreen() {
             </View>
           }
         />
-        <Button title="Get OTP" onPress={submit} style={{ marginTop: 16 }} disabled={phone.length < 10} />
-
-        <View style={{ marginTop: 28 }}>
-          <T size={12} color={colors.muted} w="semibold" style={{ marginBottom: 8 }}>
-            Demo accounts
-          </T>
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            {DEMO_ACCOUNTS.map((a) => (
-              <Pressable
-                key={a.phone}
-                onPress={() => {
-                  setPhone(a.phone);
-                  setError('');
-                }}
-                style={({ pressed }) => [styles.demo, { borderColor: phone === a.phone ? a.tint.fg : colors.line, opacity: pressed ? 0.8 : 1 }]}>
-                <View style={[styles.demoIcon, { backgroundColor: a.tint.bg }]}>
-                  <a.Icon size={16} color={a.tint.fg} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <T w="bold" size={13}>
-                    {a.label}
-                  </T>
-                  <T size={11.5} color={colors.muted}>
-                    {a.phone.slice(0, 5)} {a.phone.slice(5)}
-                  </T>
-                </View>
-              </Pressable>
-            ))}
-          </View>
-        </View>
+        <Button title="Get OTP" onPress={submit} loading={busy} style={{ marginTop: 16 }} disabled={phone.length < 10} />
 
         <View style={{ flex: 1, justifyContent: 'flex-end', marginTop: 32 }}>
           <T size={11.5} color={colors.muted} center lh={17}>
@@ -151,7 +149,9 @@ export function OtpScreen() {
   const { session, dispatch } = usePartnerStore();
   const phone: string = route.params?.phone ?? session.phone;
   const [otp, setOtp] = useState('');
-  const [wait, setWait] = useState(30);
+  const [wait, setWait] = useState<number>(route.params?.resendAfter ?? 30);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (wait <= 0) return;
@@ -159,10 +159,35 @@ export function OtpScreen() {
     return () => clearTimeout(t);
   }, [wait]);
 
-  const verify = (code: string) => {
-    if (code.length < 6) return;
-    dispatch({ type: 'VERIFY_OTP' });
-    nav.reset({ index: 0, routes: [{ name: homeRouteFor({ ...session, isLoggedIn: true }) }] });
+  const verify = async (code: string) => {
+    if (code.length < 6 || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { user } = await authApi.verifyOtp(phone, code);
+      const role = (user.roles.find((r) => r === 'vendor' || r === 'caretaker') ?? 'vendor') as PartnerRole;
+      dispatch({ type: 'VERIFY_OTP', role });
+      nav.reset({ index: 0, routes: [{ name: homeRouteFor({ ...session, isLoggedIn: true, role }) }] });
+    } catch (e) {
+      const err = e as ApiError;
+      // First sign-in: choose vendor or caretaker; the same code finishes sign-in there.
+      if (err.code === 'ROLE_REQUIRED') nav.navigate('RoleSelection', { phone, code });
+      else {
+        setError(err.fieldErrors?.code || err.message);
+        setOtp('');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resend = async () => {
+    setError('');
+    try {
+      setWait((await authApi.sendOtp(phone)).data.resendAfter);
+    } catch (e) {
+      setError((e as ApiError).message);
+    }
   };
 
   return (
@@ -192,14 +217,16 @@ export function OtpScreen() {
               Resend code in 0:{wait < 10 ? `0${wait}` : wait}
             </T>
           ) : (
-            <T w="bold" size={13} color={colors.teal} onPress={() => setWait(30)}>
+            <T w="bold" size={13} color={colors.teal} onPress={resend}>
               Resend code
             </T>
           )}
         </View>
-        <T size={12} color={colors.faint} center style={{ marginTop: 28 }}>
-          Demo build: any 6 digits work
-        </T>
+        {error ? (
+          <T size={13} color={colors.redText} center lh={18} style={{ marginTop: 20 }}>
+            {error}
+          </T>
+        ) : null}
       </View>
     </View>
   );
@@ -228,8 +255,29 @@ const ROLES: { key: PartnerRole; title: string; text: string; points: string[]; 
 
 export function RoleSelectionScreen() {
   const nav = useNavigation<any>();
+  const route = useRoute<any>();
   const { session, dispatch } = usePartnerStore();
-  const [role, setRole] = useState<PartnerRole>(session.role ?? (session.phone === '9845011223' ? 'caretaker' : 'vendor'));
+  const [role, setRole] = useState<PartnerRole>(session.role ?? 'vendor');
+  const [busy, setBusy] = useState(false);
+  const pending: { phone: string; code: string } | undefined = route.params?.code ? route.params : undefined;
+
+  const confirm = async () => {
+    if (!pending) {
+      dispatch({ type: 'SELECT_ROLE', role });
+      nav.navigate('BasicDetails');
+      return;
+    }
+    setBusy(true);
+    try {
+      await authApi.verifyOtp(pending.phone, pending.code, role);
+      dispatch({ type: 'VERIFY_OTP', role });
+      nav.reset({ index: 0, routes: [{ name: 'BasicDetails' }] });
+    } catch (e) {
+      Alert.alert('Could not continue', (e as ApiError).message, [{ text: 'OK', onPress: () => nav.reset({ index: 0, routes: [{ name: 'Login' }] }) }]);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -278,13 +326,7 @@ export function RoleSelectionScreen() {
         </T>
       </ScrollView>
       <View style={{ padding: 16, backgroundColor: colors.white, borderTopWidth: 1, borderTopColor: colors.line }}>
-        <Button
-          title="Continue"
-          onPress={() => {
-            dispatch({ type: 'SELECT_ROLE', role });
-            nav.navigate('BasicDetails');
-          }}
-        />
+        <Button title="Continue" loading={busy} onPress={confirm} />
       </View>
     </View>
   );

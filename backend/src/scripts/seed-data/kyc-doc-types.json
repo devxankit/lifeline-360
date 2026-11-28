@@ -1,0 +1,167 @@
+[
+ {
+  "role": "driver",
+  "code": "dl",
+  "title": "Commercial driving licence",
+  "description": "Valid HMV / commercial passenger vehicle licence",
+  "numberLabel": "Licence number",
+  "needsExpiry": true,
+  "required": true,
+  "active": true,
+  "sortOrder": 10
+ },
+ {
+  "role": "driver",
+  "code": "rc",
+  "title": "Ambulance registration (RC)",
+  "description": "State transport commercial ambulance registration",
+  "numberLabel": "Registration number",
+  "needsExpiry": true,
+  "required": true,
+  "active": true,
+  "sortOrder": 20
+ },
+ {
+  "role": "driver",
+  "code": "insurance",
+  "title": "Vehicle insurance",
+  "description": "Comprehensive cover including patients in transit",
+  "numberLabel": "Policy number",
+  "needsExpiry": true,
+  "required": true,
+  "active": true,
+  "sortOrder": 30
+ },
+ {
+  "role": "driver",
+  "code": "puc",
+  "title": "Pollution certificate (PUC)",
+  "description": "Valid emission certificate",
+  "numberLabel": "Certificate number",
+  "needsExpiry": true,
+  "required": true,
+  "active": true,
+  "sortOrder": 40
+ },
+ {
+  "role": "driver",
+  "code": "first_aid",
+  "title": "BLS / EMT certificate",
+  "description": "Accredited first-aid or emergency medical technician certificate",
+  "numberLabel": "Certificate number",
+  "needsExpiry": true,
+  "required": true,
+  "active": true,
+  "sortOrder": 50
+ },
+ {
+  "role": "driver",
+  "code": "police",
+  "title": "Police clearance certificate",
+  "description": "Background verification from your city police",
+  "numberLabel": "Certificate number",
+  "needsExpiry": true,
+  "required": true,
+  "active": true,
+  "sortOrder": 60
+ },
+ {
+  "role": "vendor",
+  "code": "dl",
+  "title": "Drug licence (Form 20 / 21)",
+  "description": "Retail drug licence from the State Drug Controller",
+  "numberLabel": "Licence number",
+  "needsExpiry": true,
+  "required": true,
+  "active": true,
+  "sortOrder": 10
+ },
+ {
+  "role": "vendor",
+  "code": "gst",
+  "title": "GST certificate",
+  "description": "GSTIN registration certificate",
+  "numberLabel": "GSTIN",
+  "needsExpiry": false,
+  "required": false,
+  "active": true,
+  "sortOrder": 20
+ },
+ {
+  "role": "vendor",
+  "code": "pharmacist",
+  "title": "Pharmacist registration",
+  "description": "State Pharmacy Council certificate",
+  "numberLabel": "Registration number",
+  "needsExpiry": true,
+  "required": true,
+  "active": true,
+  "sortOrder": 30
+ },
+ {
+  "role": "vendor",
+  "code": "shop",
+  "title": "Shop photo",
+  "description": "Front of the pharmacy with the signboard visible",
+  "numberLabel": "",
+  "needsExpiry": false,
+  "required": true,
+  "active": true,
+  "sortOrder": 40
+ },
+ {
+  "role": "vendor",
+  "code": "id",
+  "title": "Owner ID proof",
+  "description": "Aadhaar or PAN card of the proprietor",
+  "numberLabel": "ID number",
+  "needsExpiry": false,
+  "required": true,
+  "active": true,
+  "sortOrder": 50
+ },
+ {
+  "role": "caretaker",
+  "code": "cert",
+  "title": "Nursing certificate",
+  "description": "GNM, ANM, BSc Nursing or caregiver certificate",
+  "numberLabel": "Council registration number",
+  "needsExpiry": true,
+  "required": true,
+  "active": true,
+  "sortOrder": 10
+ },
+ {
+  "role": "caretaker",
+  "code": "id",
+  "title": "Government photo ID",
+  "description": "Aadhaar, voter ID or passport",
+  "numberLabel": "ID number",
+  "needsExpiry": false,
+  "required": true,
+  "active": true,
+  "sortOrder": 20
+ },
+ {
+  "role": "caretaker",
+  "code": "police",
+  "title": "Police verification",
+  "description": "Police clearance certificate from your city",
+  "numberLabel": "Certificate number",
+  "needsExpiry": true,
+  "required": true,
+  "active": true,
+  "sortOrder": 30
+ },
+ {
+  "role": "caretaker",
+  "code": "photo",
+  "title": "Profile photo",
+  "description": "Clear, front-facing photo in uniform",
+  "numberLabel": "",
+  "needsExpiry": false,
+  "required": true,
+  "active": true,
+  "sortOrder": 40
+ }
+]

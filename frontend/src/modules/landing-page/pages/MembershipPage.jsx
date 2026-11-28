@@ -1,3 +1,4 @@
+import { useFaqs, useMembership } from '@/context/SiteDataContext'
 import Reveal from '@/components/motion/Reveal'
 import StaggerGroup from '@/components/motion/StaggerGroup'
 import StaggerItem from '@/components/motion/StaggerItem'
@@ -15,17 +16,14 @@ import FeatureGrid from '../components/common/FeatureGrid'
 import JourneyTimeline from '../components/common/JourneyTimeline'
 import PageHero from '../components/common/PageHero'
 import MembershipCard from '../components/mockups/MembershipCard'
-import { getFaqCategory } from '../data/faqs'
-import {
-  membershipBenefits,
-  membershipIncludes,
-  membershipPlans,
-} from '../data/membership'
+import { formatPlanPrice, membershipIncludes } from '../data/membership'
 import { membershipTile } from '../data/services'
 
 const NOTIFY_LINK = '/contact?topic=membership'
 
 export default function MembershipPage() {
+  const { getFaqItems } = useFaqs()
+  const { membershipPlans, membershipBenefits } = useMembership()
   return (
     <>
       <Seo
@@ -110,10 +108,10 @@ export default function MembershipPage() {
                   </div>
 
                   <div className="relative">
-                    {plan.price ? (
+                    {plan.price != null && plan.price !== '' ? (
                       <p className="flex items-baseline gap-2">
                         <span className="font-display text-5xl font-extrabold">
-                          {plan.price}
+                          {formatPlanPrice(plan.price)}
                         </span>
                         <span className={featured ? 'text-white/60' : 'text-ink-500'}>
                           {plan.cadence}
@@ -246,7 +244,7 @@ export default function MembershipPage() {
             <SectionHeading eyebrow="FAQs" title="Membership questions" />
           </div>
           <Reveal delay={0.1} className="lg:col-span-8">
-            <FaqAccordion items={getFaqCategory('membership').items} />
+            <FaqAccordion items={getFaqItems('membership')} />
           </Reveal>
         </Container>
       </section>

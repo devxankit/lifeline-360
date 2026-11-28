@@ -1,0 +1,179 @@
+import { PermissionsAndroid, Platform } from 'react-native';
+import Geolocation from '@react-native-community/geolocation';
+import { io, type Socket } from 'socket.io-client';
+import { api, loadSession } from './client';
+import { API_URL } from './config';
+import type { EmergencyRequest, TripRecord } from '../data/sampleData';
+
+/**
+ * Live dispatch for the Driver app (Phase 5): availability, GPS, offers and
+ * trip stages against /api/v1/driver, plus the Socket.IO connection that
+ * delivers new requests instantly.
+ */
+
+export type ServerTripStatus = 'searching' | 'accepted' | 'arrived' | 'on_board' | 'reached' | 'completed' | 'cancelled' | 'no_driver';
+
+/** A booking as the driver sees it (no customer phone number). */
+export type ServerTrip = {
+  id: string;
+  code: string;
+  status: ServerTripStatus;
+  ambulanceType: string;
+  ambulanceTypeName: string;
+  pickup: { address: string; landmark?: string; location?: { lat: number; lng: number } };
+  hospital: { code?: string; name: string; address?: string; location?: { lat: number; lng: number } };
+  distanceKm?: number;
+  fare: { estimate: number; driverShare: number };
+  patient: { name?: string; age?: number; gender?: string; condition?: string };
+  paymentCollected?: boolean;
+  createdAt: string;
+  timeline?: { status: string; at: string }[];
+  offer?: { expiresAt: string; seconds: number; distanceToPickupKm: number | null; etaMinutes: number | null };
+};
+
+export const driverApi = {
+  state: () => api<{ data: { presence: { online: boolean; onlineSince: string | null }; offer: ServerTrip | null; trip: ServerTrip | null } }>('GET', '/driver/state').then((r) => r.data),
+  setOnline: (online: boolean) => api('POST', '/driver/status', { online }),
+  sendLocation: (loc: { lat: number; lng: number; heading?: number; accuracy?: number }) => api('POST', '/driver/location', loc),
+  accept: (id: string) => api<{ data: ServerTrip }>('POST', `/driver/offers/${id}/accept`).then((r) => r.data),
+  decline: (id: string, reason?: string) => api('POST', `/driver/offers/${id}/decline`, { reason: reason || '' }),
+  advance: (id: string, paymentCollected?: boolean) =>
+    api<{ data: ServerTrip }>('POST', `/driver/trips/${id}/advance`, paymentCollected === undefined ? {} : { paymentCollected }).then((r) => r.data),
+  trips: () => api<{ data: ServerTrip[] }>('GET', '/driver/trips').then((r) => r.data),
+};
+
+/* -------------------------------------------------------------- mapping */
+
+const SEVERITY: Record<string, EmergencyRequest['severity']> = { icu: 'Critical', als: 'Severe' };
+
+/** Server offer/trip → the EmergencyRequest the request and trip screens already render. */
+export function toEmergencyRequest(t: ServerTrip): EmergencyRequest {
+  return {
+    id: t.id,
+    bookingCode: t.code,
+    severity: SEVERITY[t.ambulanceType] ?? 'Urgent',
+    patientName: t.patient?.name || 'Patient',
+    patientAge: t.patient?.age ?? 0,
+    patientGender: t.patient?.gender === 'Female' ? 'Female' : 'Male',
+    condition: t.patient?.condition || 'Not specified',
+    pickupAddress: t.pickup?.address || '',
+    pickupLandmark: t.pickup?.landmark || '',
+    distanceKm: t.offer?.distanceToPickupKm ?? 0,
+    etaMinutes: t.offer?.etaMinutes ?? 0,
+    hospitalName: t.hospital?.name || '',
+    hospitalAddress: t.hospital?.address || '',
+    hospitalDistanceKm: t.distanceKm ?? 0,
+    estimatedFare: t.fare?.estimate ?? 0,
+    serviceType: t.ambulanceTypeName || t.ambulanceType,
+    createdAt: Date.parse(t.createdAt) || Date.now(),
+    expiresAt: t.offer?.expiresAt ? Date.parse(t.offer.expiresAt) : undefined,
+  };
+}
+
+/** Server status → the app's trip stage. */
+export const STAGE_FOR_STATUS = {
+  accepted: 'TO_PICKUP',
+  arrived: 'ARRIVED',
+  on_board: 'TO_HOSPITAL',
+  reached: 'REACHED',
+} as const;
+
+const dateLabel = (iso: string) => {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? `Today, ${time}` : `${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, ${time}`;
+};
+
+/** Finished trip → the TripRecord the history and earnings screens use. */
+export function toTripRecord(t: ServerTrip): TripRecord {
+  const start = Date.parse(t.timeline?.find((x) => x.status === 'accepted')?.at || t.createdAt);
+  const end = Date.parse(t.timeline?.[t.timeline.length - 1]?.at || t.createdAt);
+  return {
+    id: t.id,
+    bookingCode: t.code,
+    date: dateLabel(t.createdAt),
+    patientName: t.patient?.name || 'Patient',
+    pickup: t.pickup?.address || '',
+    destination: t.hospital?.name || '',
+    fare: t.fare?.estimate ?? 0,
+    driverShare: t.status === 'completed' ? t.fare?.driverShare ?? 0 : 0,
+    distanceKm: t.distanceKm ?? 0,
+    durationMins: Math.max(1, Math.round((end - start) / 60000)),
+    status: t.status === 'completed' ? 'completed' : 'cancelled',
+    serviceType: t.ambulanceTypeName || t.ambulanceType,
+    paymentMode: t.paymentCollected ? 'Cash' : 'Online',
+  };
+}
+
+/* -------------------------------------------------------------- socket */
+
+let socket: Socket | null = null;
+
+/** Connects once; re-authenticates with the latest token on every reconnect. */
+export function connectLive(handlers: Record<string, (data: any) => void>) {
+  if (socket) {
+    socket.removeAllListeners();
+  } else {
+    socket = io(API_URL.replace(/\/api\/v1$/, ''), {
+      path: '/api/socket.io',
+      transports: ['websocket'],
+      auth: (cb) => {
+        loadSession().then((s) => cb({ token: s?.accessToken }));
+      },
+      reconnectionDelayMax: 10000,
+    });
+  }
+  for (const [event, fn] of Object.entries(handlers)) socket.on(event, fn);
+  // An expired token is refused at connect; refresh it through any API call, then retry.
+  socket.on('connect_error', () => {
+    driverApi.state().catch(() => {});
+  });
+  return socket;
+}
+
+export function disconnectLive() {
+  socket?.removeAllListeners();
+  socket?.disconnect();
+  socket = null;
+}
+
+/* ----------------------------------------------------------------- GPS */
+
+let watchId: number | null = null;
+let lastSent = 0;
+
+async function askLocationPermission() {
+  if (Platform.OS !== 'android') return true;
+  const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION, {
+    title: 'Share your location',
+    message: 'Lifeline 360 needs your location while you are online so the nearest emergency reaches you and patients can see you arrive.',
+    buttonPositive: 'Allow',
+  });
+  return result === PermissionsAndroid.RESULTS.GRANTED;
+}
+
+/**
+ * Starts sending GPS every few seconds (over the socket, falling back to REST).
+ * Returns false if the driver refused location access.
+ */
+export async function startLocation(): Promise<boolean> {
+  if (watchId != null) return true;
+  if (!(await askLocationPermission())) return false;
+  watchId = Geolocation.watchPosition(
+    (pos) => {
+      if (Date.now() - lastSent < 4000) return;
+      lastSent = Date.now();
+      const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude, heading: pos.coords.heading ?? undefined, accuracy: pos.coords.accuracy ?? undefined };
+      if (socket?.connected) socket.emit('driver:location', loc);
+      else driverApi.sendLocation(loc).catch(() => {});
+    },
+    (err) => console.warn('[gps]', err.message),
+    { enableHighAccuracy: true, distanceFilter: 20, interval: 5000, fastestInterval: 3000 },
+  );
+  return true;
+}
+
+export function stopLocation() {
+  if (watchId != null) Geolocation.clearWatch(watchId);
+  watchId = null;
+}

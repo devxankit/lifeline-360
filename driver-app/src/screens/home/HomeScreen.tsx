@@ -33,7 +33,6 @@ export default function HomeScreen() {
     todayStats,
     activeTrip,
     incomingRequest,
-    triggerSimulatedRequest,
   } = useDriverStore();
 
 
@@ -216,16 +215,9 @@ export default function HomeScreen() {
               {activeTrip.stage !== 'IDLE' ? 'On an emergency trip' : isOnline ? 'Waiting for emergency requests' : 'You are offline'}
             </T>
             <T size={11} color={colors.muted}>
-              Demo build: requests arrive automatically while you are online.
+              Emergencies near you arrive here while you are online.
             </T>
           </View>
-          {isOnline && activeTrip.stage === 'IDLE' ? (
-            <Pressable onPress={triggerSimulatedRequest} hitSlop={8}>
-              <T w="bold" size={12} color={colors.teal}>
-                Send now
-              </T>
-            </Pressable>
-          ) : null}
         </View>
       </ScrollView>
     </View>

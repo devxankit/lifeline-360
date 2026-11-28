@@ -3,11 +3,12 @@ import Logo from '@/components/brand/Logo'
 import Container from '@/components/ui/Container'
 import Icon from '@/components/ui/Icon'
 import SocialIcons from '@/components/ui/SocialIcons'
-import { siteConfig } from '@/config/site'
+import { useSiteConfig } from '@/context/SiteDataContext'
 import { footerColumns } from '../data/navigation'
 import StoreBadges from '../components/common/StoreBadges'
 
 export default function SiteFooter() {
+  const siteConfig = useSiteConfig()
   const { phone, phoneHref, email, emailHref, address } = siteConfig.contact
 
   return (

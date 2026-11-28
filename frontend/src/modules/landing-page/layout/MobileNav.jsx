@@ -5,7 +5,7 @@ import Logo from '@/components/brand/Logo'
 import Button from '@/components/ui/Button'
 import Icon from '@/components/ui/Icon'
 import { EASE_OUT } from '@/components/motion/variants'
-import { siteConfig } from '@/config/site'
+import { useSiteConfig } from '@/context/SiteDataContext'
 import { useDialog } from '@/hooks/useDialog'
 import { cn } from '@/lib/cn'
 import { primaryNav, serviceMenu } from '../data/navigation'
@@ -19,6 +19,7 @@ import { TONES } from '../data/services'
  * service is one tap from the menu.
  */
 export default function MobileNav({ open, onClose }) {
+  const siteConfig = useSiteConfig()
   const [servicesOpen, setServicesOpen] = useState(false)
   const panelRef = useRef(null)
   const closeButtonRef = useRef(null)

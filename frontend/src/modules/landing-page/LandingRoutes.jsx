@@ -1,5 +1,6 @@
 import { lazy } from 'react'
 import { Route, Routes } from 'react-router-dom'
+import { SiteDataProvider } from '@/context/SiteDataContext'
 import LandingLayout from './layout/LandingLayout'
 import LandingPage from './pages/LandingPage'
 
@@ -22,21 +23,23 @@ const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
  */
 export default function LandingRoutes() {
   return (
-    <Routes>
-      <Route element={<LandingLayout />}>
-        <Route index element={<LandingPage />} />
-        <Route path="about" element={<AboutPage />} />
-        <Route path="ayushman-hospitals" element={<AyushmanHospitalsPage />} />
-        <Route path="services" element={<ServicesPage />} />
-        <Route path="services/:slug" element={<ServiceDetailPage />} />
-        <Route path="membership" element={<MembershipPage />} />
-        <Route path="partners" element={<PartnersPage />} />
-        <Route path="contact" element={<ContactPage />} />
-        <Route path="faqs" element={<FaqPage />} />
-        <Route path="privacy-policy" element={<PrivacyPolicyPage />} />
-        <Route path="terms" element={<TermsPage />} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Route>
-    </Routes>
+    <SiteDataProvider>
+      <Routes>
+        <Route element={<LandingLayout />}>
+          <Route index element={<LandingPage />} />
+          <Route path="about" element={<AboutPage />} />
+          <Route path="ayushman-hospitals" element={<AyushmanHospitalsPage />} />
+          <Route path="services" element={<ServicesPage />} />
+          <Route path="services/:slug" element={<ServiceDetailPage />} />
+          <Route path="membership" element={<MembershipPage />} />
+          <Route path="partners" element={<PartnersPage />} />
+          <Route path="contact" element={<ContactPage />} />
+          <Route path="faqs" element={<FaqPage />} />
+          <Route path="privacy-policy" element={<PrivacyPolicyPage />} />
+          <Route path="terms" element={<TermsPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+      </Routes>
+    </SiteDataProvider>
   )
 }

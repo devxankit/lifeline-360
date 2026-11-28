@@ -8,18 +8,30 @@ import { useDriverStore } from '../../store/DriverStore';
 
 export default function SplashScreen() {
   const nav = useNavigation<any>();
-  const { session, hydrated } = useDriverStore();
+  const { session, hydrated, refreshKyc } = useDriverStore();
 
   useEffect(() => {
     if (!hydrated) return;
-    const timer = setTimeout(() => {
+    let cancelled = false;
+    const minDelay = new Promise<void>((r) => setTimeout(() => r(), 1200));
+    // Signed in: ask the server where onboarding stands (approved, suspended…), capped at 4 s.
+    const latest = session.isLoggedIn
+      ? Promise.race([refreshKyc(), new Promise<null>((r) => setTimeout(() => r(null), 4000))])
+      : Promise.resolve(null);
+    Promise.all([latest, minDelay]).then(([kyc]) => {
+      if (cancelled) return;
+      const status = kyc?.partner.status;
       if (!session.isLoggedIn) nav.replace('PhoneLogin');
-      else if (!session.isOnboarded) nav.replace('DriverDetails');
-      else if (session.kycStatus !== 'approved') nav.replace('KycPending');
+      else if (status ? status === 'draft' : !session.isOnboarded) nav.replace('DriverDetails');
+      else if (status ? status !== 'approved' : session.kycStatus !== 'approved') nav.replace('KycPending');
       else nav.replace('MainTabs');
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, [hydrated, session, nav]);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Route once per launch, with the session as loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated]);
 
   return (
     <View style={styles.container}>
@@ -35,7 +47,7 @@ export default function SplashScreen() {
       <View style={styles.footer}>
         <ActivityIndicator color={colors.teal} size="small" />
         <T size={11} color={colors.navyMuted} style={{ marginTop: 10 }}>
-          Version 1.0.0 · Demo Mode
+          Version 1.0.0
         </T>
       </View>
     </View>

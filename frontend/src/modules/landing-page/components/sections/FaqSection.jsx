@@ -3,11 +3,12 @@ import Button from '@/components/ui/Button'
 import Container from '@/components/ui/Container'
 import Icon from '@/components/ui/Icon'
 import SectionHeading from '@/components/ui/SectionHeading'
-import { siteConfig } from '@/config/site'
-import { featuredFaqs } from '../../data/faqs'
+import { useFaqs, useSiteConfig } from '@/context/SiteDataContext'
 import FaqAccordion from '../common/FaqAccordion'
 
 export default function FaqSection() {
+  const siteConfig = useSiteConfig()
+  const { featuredFaqs } = useFaqs()
   const { phone, phoneHref, email, emailHref } = siteConfig.contact
 
   return (

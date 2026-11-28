@@ -8,7 +8,10 @@ import { Fade, LifelineMark, Wordmark } from '../components/brand';
 import { colors, radius } from '../theme';
 import { images } from '../data/catalog';
 import { bloodGroups } from '../data/catalog';
-import { useStore } from '../store/AppStore';
+import { dobToApi, useStore } from '../store/AppStore';
+import { authApi } from '../api/auth';
+import { catalogReady } from '../api/catalog';
+import { ApiError } from '../api/client';
 
 const { width: W } = Dimensions.get('window');
 
@@ -18,11 +21,16 @@ export function SplashScreen({ navigation }: any) {
   const { hydrated, onboarded, user } = useStore();
   useEffect(() => {
     if (!hydrated) return;
-    const t = setTimeout(() => {
+    let cancelled = false;
+    // Show the splash for at least 1.1 s, and wait for the catalogue (capped inside catalogReady).
+    Promise.all([catalogReady(), new Promise<void>((r) => setTimeout(() => r(), 1100))]).then(() => {
+      if (cancelled) return;
       const next = !onboarded ? 'Onboarding' : !user ? 'Login' : !user.name ? 'ProfileSetup' : 'Main';
       navigation.reset({ index: 0, routes: [{ name: next }] });
-    }, 1100);
-    return () => clearTimeout(t);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [hydrated, onboarded, user, navigation]);
 
   return (
@@ -115,7 +123,25 @@ export function OnboardingScreen({ navigation }: any) {
 export function LoginScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const [phone, setPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const valid = /^[6-9]\d{9}$/.test(phone);
+
+  const getOtp = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const { data } = await authApi.sendOtp(phone);
+      navigation.navigate('Otp', { phone, resendAfter: data.resendAfter });
+    } catch (e) {
+      const err = e as ApiError;
+      // Already sent moments ago: the code on the phone is still valid.
+      if (err.code === 'OTP_COOLDOWN') navigation.navigate('Otp', { phone, resendAfter: 30 });
+      else setError(err.fieldErrors?.phone || err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.white }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <StatusBar barStyle="dark-content" />
@@ -134,7 +160,10 @@ export function LoginScreen({ navigation }: any) {
           style={{ marginTop: 28 }}
           label="Mobile number"
           value={phone}
-          onChangeText={(t) => setPhone(t.replace(/\D/g, '').slice(0, 10))}
+          onChangeText={(t) => {
+            setPhone(t.replace(/\D/g, '').slice(0, 10));
+            setError('');
+          }}
           keyboardType="number-pad"
           placeholder="98765 43210"
           autoFocus
@@ -146,7 +175,7 @@ export function LoginScreen({ navigation }: any) {
               </T>
             </View>
           }
-          error={phone.length === 10 && !valid ? 'Enter a valid Indian mobile number' : undefined}
+          error={error || (phone.length === 10 && !valid ? 'Enter a valid Indian mobile number' : undefined)}
         />
         <View style={{ flex: 1 }} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
@@ -155,7 +184,7 @@ export function LoginScreen({ navigation }: any) {
             By continuing you agree to our Terms and Privacy Policy.
           </T>
         </View>
-        <Button title="Get OTP" disabled={!valid} onPress={() => navigation.navigate('Otp', { phone })} />
+        <Button title="Get OTP" disabled={!valid} loading={busy} onPress={getOtp} />
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -168,8 +197,9 @@ export function OtpScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const { login } = useStore();
   const [code, setCode] = useState('');
-  const [left, setLeft] = useState(30);
+  const [left, setLeft] = useState<number>(route.params.resendAfter ?? 30);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
@@ -178,14 +208,30 @@ export function OtpScreen({ navigation, route }: any) {
     return () => clearTimeout(t);
   }, [left]);
 
-  const verify = () => {
+  const verify = async () => {
     setBusy(true);
-    // Demo build: any 6-digit code is accepted until the SMS gateway is connected.
-    setTimeout(() => {
-      login(phone);
-      setBusy(false);
+    setError('');
+    try {
+      const { user } = await authApi.verifyOtp(phone, code);
+      login(user);
       navigation.reset({ index: 0, routes: [{ name: 'Splash' }] });
-    }, 700);
+    } catch (e) {
+      const err = e as ApiError;
+      setError(err.fieldErrors?.code || err.message);
+      setCode('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resend = async () => {
+    setError('');
+    try {
+      const { data } = await authApi.sendOtp(phone);
+      setLeft(data.resendAfter);
+    } catch (e) {
+      setError((e as ApiError).message);
+    }
   };
 
   return (
@@ -225,7 +271,10 @@ export function OtpScreen({ navigation, route }: any) {
         <TextInput
           ref={input}
           value={code}
-          onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))}
+          onChangeText={(t) => {
+            setCode(t.replace(/\D/g, '').slice(0, 6));
+            setError('');
+          }}
           keyboardType="number-pad"
           textContentType="oneTimeCode"
           autoComplete="sms-otp"
@@ -243,7 +292,7 @@ export function OtpScreen({ navigation, route }: any) {
               Resend in 0:{String(left).padStart(2, '0')}
             </T>
           ) : (
-            <Pressable onPress={() => setLeft(30)}>
+            <Pressable onPress={resend}>
               <T w="bold" size={13} color={colors.teal}>
                 Resend code
               </T>
@@ -251,9 +300,11 @@ export function OtpScreen({ navigation, route }: any) {
           )}
         </View>
         <View style={{ flex: 1 }} />
-        <T size={12} color={colors.muted} center style={{ marginBottom: 12 }}>
-          Demo build: any 6-digit code works.
-        </T>
+        {error ? (
+          <T size={13} color={colors.redText} center style={{ marginBottom: 12 }} lh={18}>
+            {error}
+          </T>
+        ) : null}
         <Button title="Verify & continue" disabled={code.length !== 6} loading={busy} onPress={verify} />
       </View>
     </KeyboardAvoidingView>
@@ -270,7 +321,25 @@ export function ProfileSetupScreen({ navigation }: any) {
   const [dob, setDob] = useState(user?.dob ?? '');
   const [blood, setBlood] = useState(user?.bloodGroup ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const ok = name.trim().length >= 2 && gender;
+
+  const submit = async () => {
+    const profile = { name: name.trim(), gender, dob, bloodGroup: blood, email: email.trim() };
+    setBusy(true);
+    setError('');
+    try {
+      await authApi.updateMe({ ...profile, gender: gender as 'Male' | 'Female' | 'Other', dob: dobToApi(dob) });
+      saveProfile(profile);
+      navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
+    } catch (e) {
+      const err = e as ApiError;
+      setError(err.fieldErrors ? Object.values(err.fieldErrors)[0] : err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const onDob = (t: string) => {
     const d = t.replace(/\D/g, '').slice(0, 8);
@@ -314,14 +383,12 @@ export function ProfileSetupScreen({ navigation }: any) {
         <Field label="Email (optional)" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" />
       </ScrollView>
       <View style={{ paddingHorizontal: 24, paddingBottom: insets.bottom + 16, paddingTop: 8 }}>
-        <Button
-          title="Continue"
-          disabled={!ok}
-          onPress={() => {
-            saveProfile({ name: name.trim(), gender, dob, bloodGroup: blood, email: email.trim() });
-            navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
-          }}
-        />
+        {error ? (
+          <T size={13} color={colors.redText} center style={{ marginBottom: 10 }} lh={18}>
+            {error}
+          </T>
+        ) : null}
+        <Button title="Continue" disabled={!ok} loading={busy} onPress={submit} />
       </View>
     </KeyboardAvoidingView>
   );

@@ -12,7 +12,7 @@ const NOW = new Date(2026, 9, 28, 9, 0, 0).getTime();
 function approved(role: 'vendor' | 'caretaker'): PartnerState {
   let s = initialState(NOW);
   s = reducer(s, { type: 'LOGIN_PHONE', phone: '9876543210' });
-  s = reducer(s, { type: 'VERIFY_OTP' });
+  s = reducer(s, { type: 'VERIFY_OTP', role });
   s = reducer(s, { type: 'SELECT_ROLE', role });
   s = reducer(s, { type: 'SUBMIT_KYC' });
   return reducer(s, { type: 'APPROVE_KYC', now: NOW });

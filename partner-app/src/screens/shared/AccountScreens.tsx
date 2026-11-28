@@ -32,6 +32,7 @@ import {
 import { AppBar, Avatar, Badge, BarChart, Button, Chip, EmptyState, Field, ListRow, T, Toggle, colors, radius, rupees, timeAgo } from '../../ui';
 import { formatDayTime } from '../../ui/utils/format';
 import { earningsSummary, useNow, usePartnerStore } from '../../store/PartnerStore';
+import { authApi } from '../../api/auth';
 import { LedgerEntry } from '../../store/types';
 import { TabHeader, roleTint } from '../../components/partner';
 import { COMMISSION } from '../../data/seed';
@@ -373,6 +374,7 @@ export function ProfileScreen() {
                   text: 'Log out',
                   style: 'destructive',
                   onPress: () => {
+                    authApi.logout();
                     dispatch({ type: 'LOGOUT', now: Date.now() });
                     nav.reset({ index: 0, routes: [{ name: 'Login' }] });
                   },

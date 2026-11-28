@@ -2,7 +2,7 @@ import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import Icon from '@/components/ui/Icon'
 import { cn } from '@/lib/cn'
-import { isSampleDirectory } from '../../data/hospitals'
+import { useWebsiteFlags } from '@/context/SiteDataContext'
 import { formatDistance } from '../../utils/geo'
 
 /**
@@ -23,6 +23,7 @@ export default function HospitalCard({
   onActivate,
   onBook,
 }) {
+  const { sampleDirectory: isSampleDirectory } = useWebsiteFlags()
   const dialable = !isSampleDirectory
   const telHref = `tel:${hospital.phone.replace(/\s+/g, '')}`
 

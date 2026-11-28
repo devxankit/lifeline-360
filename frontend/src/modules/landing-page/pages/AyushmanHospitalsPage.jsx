@@ -1,3 +1,4 @@
+import { useFaqs } from '@/context/SiteDataContext'
 import Reveal from '@/components/motion/Reveal'
 import Seo from '@/components/seo/Seo'
 import Button from '@/components/ui/Button'
@@ -12,11 +13,11 @@ import FeatureGrid from '../components/common/FeatureGrid'
 import JourneyTimeline from '../components/common/JourneyTimeline'
 import PageHero from '../components/common/PageHero'
 import HospitalLocator from '../components/hospitals/HospitalLocator'
-import { getFaqCategory } from '../data/faqs'
 import { PMJAY_HOSPITAL_SEARCH_URL, pmjayFacts } from '../data/hospitals'
 import { hospitalTile } from '../data/services'
 
 export default function AyushmanHospitalsPage() {
+  const { getFaqItems } = useFaqs()
   return (
     <>
       <Seo
@@ -97,7 +98,7 @@ export default function AyushmanHospitalsPage() {
             <SectionHeading eyebrow="FAQs" title="Ayushman card questions" />
           </div>
           <Reveal delay={0.1} className="lg:col-span-8">
-            <FaqAccordion items={getFaqCategory('ayushman').items} />
+            <FaqAccordion items={getFaqItems('ayushman')} />
           </Reveal>
         </Container>
       </section>

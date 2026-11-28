@@ -32,10 +32,53 @@ export const env = {
   /** Allowed browser origins. Comma-separate for multiple deployments. */
   clientUrls: toList(process.env.CLIENT_URL, ['http://localhost:5173']),
 
-  mongodbUri:
-    process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/my_app',
-  jwtSecret: process.env.JWT_SECRET || 'super_secret_jwt_dev_key_change_in_production',
-  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  /** The only database. No fallback: the server and seed refuse to start without it. */
+  mongodbUri: process.env.MONGODB_URI || '',
+  auth: {
+    /** Signs short-lived access tokens (apps + admin). */
+    accessSecret:
+      process.env.JWT_ACCESS_SECRET || process.env.JWT_SECRET || 'dev_access_secret_change_me',
+    accessTtl: process.env.JWT_ACCESS_TTL || '15m',
+    /** Refresh tokens are random strings stored hashed; this is their lifetime in days. */
+    refreshTtlDays: toInt(process.env.REFRESH_TOKEN_TTL_DAYS, 30),
+    adminRefreshTtlDays: toInt(process.env.ADMIN_REFRESH_TOKEN_TTL_DAYS, 7),
+    /** Encrypts admin TOTP secrets at rest (any long random string). */
+    encryptionKey: process.env.ENCRYPTION_KEY || 'dev_encryption_key_change_me',
+    cookieDomain: process.env.COOKIE_DOMAIN || undefined,
+    /** Admin panel URL, used in password-reset emails. */
+    adminUrl: process.env.ADMIN_URL || 'http://localhost:5173/admin',
+  },
+
+  otp: {
+    length: toInt(process.env.OTP_LENGTH, 6),
+    ttlSeconds: toInt(process.env.OTP_TTL_SECONDS, 300),
+    maxAttempts: toInt(process.env.OTP_MAX_ATTEMPTS, 5),
+    resendAfterSeconds: toInt(process.env.OTP_RESEND_AFTER_SECONDS, 30),
+    /** Fixed OTP for development / store review numbers. Never active in production. */
+    devCode: process.env.OTP_DEV_CODE || '',
+    /** Comma-separated phones that always accept the devCode (e.g. app-store reviewers). */
+    testPhones: toList(process.env.OTP_TEST_PHONES),
+  },
+
+  sms: {
+    /** 'console' | 'msg91' | 'twilio' */
+    provider: (process.env.SMS_PROVIDER || 'console').toLowerCase(),
+    msg91: {
+      authKey: process.env.MSG91_AUTH_KEY || '',
+      otpTemplateId: process.env.MSG91_OTP_TEMPLATE_ID || '',
+    },
+    twilio: {
+      accountSid: process.env.TWILIO_ACCOUNT_SID || '',
+      authToken: process.env.TWILIO_AUTH_TOKEN || '',
+      from: process.env.TWILIO_FROM || '',
+    },
+  },
+
+  seedAdmin: {
+    name: process.env.SEED_ADMIN_NAME || 'Super Admin',
+    email: process.env.SEED_ADMIN_EMAIL || 'admin@lifeline360.in',
+    password: process.env.SEED_ADMIN_PASSWORD || 'Admin@123456',
+  },
 
   /**
    * Number of proxy hops in front of this server (0 when running directly).
@@ -125,6 +168,18 @@ export function reportConfigWarnings() {
     warnings.push(
       `MAIL_TO is not set — falling back to ${env.mail.to.join(', ')}. Confirm the real recipient before launch (PRD B11.5).`
     )
+  }
+
+  if (env.sms.provider === 'console') {
+    warnings.push('SMS_PROVIDER is "console" — OTPs are printed to this log, not texted.')
+  }
+
+  if (isProduction && env.auth.accessSecret.startsWith('dev_')) {
+    warnings.push('JWT_ACCESS_SECRET is the development default — set a long random value.')
+  }
+
+  if (isProduction && env.auth.encryptionKey.startsWith('dev_')) {
+    warnings.push('ENCRYPTION_KEY is the development default — set a long random value.')
   }
 
   if (!isCaptchaEnabled) {

@@ -7,6 +7,7 @@ import { AppBar, Avatar, EmptyState, ServiceBadge } from '../components/ui';
 import { DuoIcon, Fade, LifelineMark, ProductThumb } from '../components/brand';
 import { colors, radius, service, shadow } from '../theme';
 import { doctors, images, labItems, medicines, medTint } from '../data/catalog';
+import { serviceOn } from '../api/catalog';
 import { useStore } from '../store/AppStore';
 import { firstName, greeting, rupees, timeAgo } from '../utils/format';
 
@@ -139,18 +140,18 @@ export function HomeScreen({ navigation }: any) {
         <View style={{ paddingHorizontal: 18 }}>
           {/* Main services */}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 }}>
-            <PhotoService title="Consult a doctor" sub="Clinic or video" img={images.svcDoctor} k="doctor" onPress={() => navigation.navigate('FindDoctor', {})} />
-            <PhotoService title="Order medicines" sub="Upload prescription" img={images.svcMeds} k="medicine" onPress={() => navigation.navigate('MedicineStore')} />
-            <PhotoService title="Lab tests" sub="Sample pickup at home" img={images.svcLab} k="lab" onPress={() => navigation.navigate('LabHome')} />
-            <PhotoService title="Nursing care" sub="Caretakers at home" img={images.svcNurse} k="nursing" onPress={() => navigation.navigate('NursingHome')} />
+            {serviceOn('doctor') ? <PhotoService title="Consult a doctor" sub="Clinic or video" img={images.svcDoctor} k="doctor" onPress={() => navigation.navigate('FindDoctor', {})} /> : null}
+            {serviceOn('medicine') ? <PhotoService title="Order medicines" sub="Upload prescription" img={images.svcMeds} k="medicine" onPress={() => navigation.navigate('MedicineStore')} /> : null}
+            {serviceOn('lab') ? <PhotoService title="Lab tests" sub="Sample pickup at home" img={images.svcLab} k="lab" onPress={() => navigation.navigate('LabHome')} /> : null}
+            {serviceOn('nursing') ? <PhotoService title="Nursing care" sub="Caretakers at home" img={images.svcNurse} k="nursing" onPress={() => navigation.navigate('NursingHome')} /> : null}
           </View>
 
           {/* Quick services */}
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-            <QuickTile label="Ambulance" icon="ambulance" emergency onPress={() => navigation.navigate('AmbulanceBook')} />
-            <QuickTile label="Blood bank" icon="blood" onPress={() => navigation.navigate('BloodRequest')} />
+            {serviceOn('ambulance') ? <QuickTile label="Ambulance" icon="ambulance" emergency onPress={() => navigation.navigate('AmbulanceBook')} /> : null}
+            {serviceOn('blood') ? <QuickTile label="Blood bank" icon="blood" onPress={() => navigation.navigate('BloodRequest')} /> : null}
             <QuickTile label="Reports" icon="report" onPress={() => navigation.navigate('Health')} />
-            <QuickTile label="Membership" icon="membership" onPress={() => navigation.navigate('Membership')} />
+            {serviceOn('membership') ? <QuickTile label="Membership" icon="membership" onPress={() => navigation.navigate('Membership')} /> : null}
           </View>
 
           {/* Upcoming */}

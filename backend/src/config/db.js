@@ -1,27 +1,32 @@
 import mongoose from 'mongoose'
-import { env, isProduction } from './env.js'
+import { env } from './env.js'
 
+/**
+ * Connects to MONGODB_URI from backend/.env — the single place all data is
+ * stored and read. If it is missing or unreachable the process exits, so the
+ * API never runs against another database or without one.
+ */
 export async function connectDB() {
+  if (!env.mongodbUri) {
+    console.error('❌ MONGODB_URI is not set in backend/.env — refusing to start.')
+    process.exit(1)
+  }
+
+  // Fail requests immediately instead of queueing them while disconnected.
+  mongoose.set('bufferCommands', false)
+
   try {
-    const conn = await mongoose.connect(env.mongodbUri, {
-      serverSelectionTimeoutMS: 5000,
-    })
-    console.log(`MongoDB Connected: ${conn.connection.host}`)
+    const conn = await mongoose.connect(env.mongodbUri, { serverSelectionTimeoutMS: 10000 })
+    console.log(`MongoDB connected: ${conn.connection.host} / database "${conn.connection.name}"`)
     return conn
   } catch (error) {
-    console.error(`MongoDB Connection Error: ${error.message}`)
-    if (error.name === 'MongooseServerSelectionError' || error.message.includes('timed out')) {
+    console.error(`❌ MongoDB connection error: ${error.message}`)
+    if (error.name === 'MongooseServerSelectionError') {
       console.error(
-        '\n💡 Troubleshooting MongoDB Connection:\n' +
-        '  1. Atlas IP Whitelist: Go to MongoDB Atlas -> Network Access and add your IP (or 0.0.0.0/0 for dev).\n' +
-        '  2. Local MongoDB: If running locally, set MONGODB_URI=mongodb://127.0.0.1:27017/vrushahi in backend/.env\n' +
-        '  3. Network/Firewall: Check if your network/VPN blocks outgoing connections on port 27017.\n'
+        '\n💡 Atlas → Network Access: add your current IP address, then restart.\n' +
+          '   Also check the username/password in MONGODB_URI (special characters like @ must be URL-encoded, e.g. %40).\n'
       )
     }
-    if (isProduction) {
-      process.exit(1)
-    } else {
-      console.warn('⚠️ Development mode: Server will continue running without MongoDB connection.')
-    }
+    process.exit(1)
   }
 }

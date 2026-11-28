@@ -8,11 +8,12 @@ import Icon from '@/components/ui/Icon'
 import { cn } from '@/lib/cn'
 import FaqAccordion from '../components/common/FaqAccordion'
 import PageHero from '../components/common/PageHero'
-import { faqCategories } from '../data/faqs'
+import { useFaqs } from '@/context/SiteDataContext'
 
 const ALL = 'all'
 
 export default function FaqPage() {
+  const { faqCategories } = useFaqs()
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState(ALL)
   const needle = query.trim().toLowerCase()
@@ -31,7 +32,7 @@ export default function FaqPage() {
           ),
         }))
         .filter((group) => group.items.length),
-    [category, needle]
+    [faqCategories, category, needle]
   )
 
   const total = groups.reduce((count, group) => count + group.items.length, 0)

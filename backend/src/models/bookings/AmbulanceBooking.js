@@ -1,0 +1,95 @@
+import mongoose from 'mongoose'
+
+const { Schema } = mongoose
+
+/**
+ * searching  – looking for a driver (offers go out one at a time)
+ * accepted   – driver on the way to the pickup
+ * arrived    – driver at the pickup
+ * on_board   – patient on board, heading to hospital
+ * reached    – at the hospital
+ * completed  – trip closed by the driver
+ * cancelled  – cancelled by the customer or an admin
+ * no_driver  – nobody accepted; the customer can try again or an admin can assign
+ */
+export const AMBULANCE_STATUSES = ['searching', 'accepted', 'arrived', 'on_board', 'reached', 'completed', 'cancelled', 'no_driver']
+export const ACTIVE_STATUSES = ['searching', 'accepted', 'arrived', 'on_board', 'reached']
+/** The order a driver moves a trip through. */
+export const TRIP_FLOW = ['accepted', 'arrived', 'on_board', 'reached', 'completed']
+
+const point = { lat: Number, lng: Number }
+
+const ambulanceBookingSchema = new Schema(
+  {
+    code: { type: String, required: true, unique: true }, // LL-A-12345
+    customer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    status: { type: String, enum: AMBULANCE_STATUSES, default: 'searching' },
+    ambulanceType: { type: String, required: true }, // AmbulanceType.code
+    ambulanceTypeName: String,
+    patient: {
+      name: { type: String, default: '' },
+      age: Number,
+      gender: { type: String, default: '' },
+      condition: { type: String, default: '' },
+      phone: { type: String, default: '' }, // contact at the pickup
+    },
+    pickup: {
+      address: { type: String, required: true },
+      landmark: { type: String, default: '' },
+      location: point,
+    },
+    hospital: {
+      code: String,
+      name: { type: String, default: '' },
+      address: { type: String, default: '' },
+      location: point,
+    },
+    distanceKm: Number, // pickup → hospital, straight line
+    fare: {
+      estimate: Number,
+      min: Number,
+      max: Number,
+      final: Number,
+      driverShare: Number,
+    },
+    driver: { type: Schema.Types.ObjectId, ref: 'User' },
+    driverPartner: { type: Schema.Types.ObjectId, ref: 'Partner' },
+    driverSnapshot: {
+      name: String,
+      phone: String,
+      plate: String,
+      vehicleModel: String,
+    },
+    driverLocation: { lat: Number, lng: Number, at: Date },
+    /** Current offer (one driver at a time). */
+    offer: {
+      driver: { type: Schema.Types.ObjectId, ref: 'User' },
+      expiresAt: Date,
+    },
+    /** Every driver asked, and what happened. */
+    offers: [
+      {
+        driver: { type: Schema.Types.ObjectId, ref: 'User' },
+        distanceKm: Number,
+        offeredAt: Date,
+        response: { type: String, enum: ['accepted', 'declined', 'timeout', 'withdrawn'] },
+        reason: String,
+        at: Date,
+      },
+    ],
+    timeline: [{ status: String, at: { type: Date, default: Date.now }, by: String, note: String }],
+    cancelReason: { type: String, default: '' },
+    cancelledBy: { type: String, enum: ['', 'customer', 'admin', 'system'], default: '' },
+    paymentCollected: { type: Boolean, default: false },
+    rating: Number,
+    source: { type: String, enum: ['app', 'admin'], default: 'app' },
+  },
+  { timestamps: true }
+)
+
+ambulanceBookingSchema.index({ status: 1, createdAt: -1 })
+ambulanceBookingSchema.index({ customer: 1, createdAt: -1 })
+ambulanceBookingSchema.index({ driver: 1, createdAt: -1 })
+ambulanceBookingSchema.index({ 'offer.driver': 1, status: 1 })
+
+export default mongoose.model('AmbulanceBooking', ambulanceBookingSchema)

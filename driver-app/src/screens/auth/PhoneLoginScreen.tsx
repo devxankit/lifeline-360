@@ -8,23 +8,38 @@ import T from '../../components/T';
 import { Button, Card, Field } from '../../components/ui';
 import { colors, radius } from '../../theme';
 import { useDriverStore } from '../../store/DriverStore';
+import { authApi } from '../../api/auth';
+import { ApiError } from '../../api/client';
 
 export default function PhoneLoginScreen() {
   const nav = useNavigation<any>();
   const insets = useSafeAreaInsets();
   const { loginPhone } = useDriverStore();
-  const [phone, setPhone] = useState('9876543210');
+  const [phone, setPhone] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const handleContinue = () => {
+  const handleContinue = async () => {
     const clean = phone.replace(/\D/g, '');
-    if (clean.length < 10) {
+    if (!/^[6-9]\d{9}$/.test(clean)) {
       setError('Please enter a valid 10-digit mobile number');
       return;
     }
     setError('');
-    loginPhone(clean);
-    nav.navigate('OtpVerification', { phone: clean });
+    setBusy(true);
+    try {
+      const { data } = await authApi.sendOtp(clean);
+      loginPhone(clean);
+      nav.navigate('OtpVerification', { phone: clean, resendAfter: data.resendAfter });
+    } catch (e) {
+      const err = e as ApiError;
+      if (err.code === 'OTP_COOLDOWN') {
+        loginPhone(clean);
+        nav.navigate('OtpVerification', { phone: clean, resendAfter: 30 });
+      } else setError(err.fieldErrors?.phone || err.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -69,21 +84,7 @@ export default function PhoneLoginScreen() {
         />
 
         <View style={{ height: 12 }} />
-        <Button title="Get OTP" onPress={handleContinue} />
-
-        <View style={{ marginTop: 28 }}>
-          <Card style={{ backgroundColor: colors.surface2, borderColor: colors.lineStrong }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-              <ShieldCheck size={18} color={colors.teal} />
-              <T w="bold" size={13} color={colors.ink}>
-                Demo Account Pre-filled
-              </T>
-            </View>
-            <T size={12} color={colors.muted} lh={18}>
-              For testing: Use pre-filled mobile 9876543210. Any 6-digit OTP works to enter the driver console.
-            </T>
-          </Card>
-        </View>
+        <Button title="Get OTP" loading={busy} onPress={handleContinue} />
 
         <View style={{ flex: 1, justifyContent: 'flex-end', paddingBottom: insets.bottom + 20, marginTop: 40 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>

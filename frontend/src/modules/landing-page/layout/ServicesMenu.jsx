@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import Icon from '@/components/ui/Icon'
-import { siteConfig } from '@/config/site'
+import { useSiteConfig } from '@/context/SiteDataContext'
 import { cn } from '@/lib/cn'
 import { serviceMenu } from '../data/navigation'
 import { TONES } from '../data/services'
@@ -11,6 +11,7 @@ import { TONES } from '../data/services'
  * the remaining six fill the two columns evenly.
  */
 export default function ServicesMenu({ onNavigate }) {
+  const siteConfig = useSiteConfig()
   return (
     <div className="w-[min(46rem,calc(100vw-3rem))] overflow-hidden rounded-3xl border border-ink-200/80 bg-white shadow-float">
       <ul className="grid grid-cols-2 gap-1 p-3">

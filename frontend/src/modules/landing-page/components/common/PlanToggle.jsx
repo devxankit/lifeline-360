@@ -1,8 +1,9 @@
+import { useMembership } from '@/context/SiteDataContext'
+import { formatPlanPrice } from '../../data/membership'
 import { useId, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import Icon from '@/components/ui/Icon'
 import { cn } from '@/lib/cn'
-import { membershipPlans } from '../../data/membership'
 
 /**
  * Monthly / annual switch. The pill slides between options and the plan
@@ -10,6 +11,7 @@ import { membershipPlans } from '../../data/membership'
  * otherwise says pricing is announced at launch.
  */
 export default function PlanToggle({ className }) {
+  const { membershipPlans } = useMembership()
   const [planId, setPlanId] = useState('annual')
   const pillId = useId()
   const plan = membershipPlans.find((option) => option.id === planId)
@@ -56,10 +58,10 @@ export default function PlanToggle({ className }) {
         </div>
 
         <p className="text-sm text-ink-500">
-          {plan.price ? (
+          {plan.price != null && plan.price !== '' ? (
             <>
               <span className="font-display text-2xl font-extrabold text-ink-900">
-                {plan.price}
+                {formatPlanPrice(plan.price)}
               </span>{' '}
               {plan.cadence}
             </>

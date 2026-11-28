@@ -1,12 +1,17 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { authApi, localPhone } from '../api/auth';
+import { loadSession, setSessionExpiredHandler } from '../api/client';
+import { isoToDmy, partnerApi, type PartnerState } from '../api/partner';
+import { connectLive, disconnectLive, driverApi, startLocation, stopLocation, STAGE_FOR_STATUS, toEmergencyRequest, toTripRecord, type ServerTrip } from '../api/dispatch';
+import { errorText } from '../api/partner';
 import {
   DriverProfile,
   EmergencyRequest,
   INITIAL_DOCUMENTS,
   INITIAL_DRIVER,
   KycDocument,
-  SAMPLE_EMERGENCY_REQUESTS,
   SAMPLE_PAST_TRIPS,
   SAMPLE_TRANSACTIONS,
   TransactionRecord,
@@ -56,9 +61,6 @@ export function fareBreakdown(fare: number) {
   return { base, distance, equipment: fare - base - distance };
 }
 
-/** Seconds between going online (or finishing a trip) and the next simulated request. */
-const REQUEST_DELAY_MS = [8000, 15000];
-
 interface ActiveTripState {
   stage: TripStage;
   request: EmergencyRequest | null;
@@ -102,17 +104,24 @@ interface DriverStoreContextType {
     acceptanceRate: number;
   };
   loginPhone: (phone: string) => void;
-  verifyOtp: (otp: string) => boolean;
+  verifyOtp: (phone: string, otp: string) => Promise<{ isOnboarded: boolean; kycStatus: 'pending' | 'approved' }>;
   updateProfile: (details: Partial<DriverProfile>) => void;
-  updateDocumentStatus: (id: string, status: KycDocument['status']) => void;
-  submitKyc: () => void;
-  approveKyc: () => void;
-  toggleOnline: () => void;
-  triggerSimulatedRequest: () => void;
-  acceptRequest: () => void;
+  /** Server-side onboarding state (Phase 4): profile, document checklist, review status. */
+  kyc: PartnerState | null;
+  /** Re-reads KYC from the server; returns null if it couldn't. */
+  refreshKyc: () => Promise<PartnerState | null>;
+  /** Stores a KYC response from any partner API call. */
+  applyKyc: (state: PartnerState) => void;
+  /** Sends the application to the admin KYC queue. Throws ApiError if something is missing. */
+  submitKyc: () => Promise<void>;
+  /** Goes online/offline on the server (and starts/stops GPS). */
+  toggleOnline: () => Promise<void>;
+  acceptRequest: () => Promise<void>;
   declineRequest: (reason?: string) => void;
-  advanceTripStage: () => void;
-  completeTrip: (cashCollected: boolean, rating: number) => void;
+  advanceTripStage: () => Promise<void>;
+  completeTrip: (cashCollected: boolean, rating: number) => Promise<void>;
+  /** Re-reads online status, any offer and the active trip from the server. */
+  syncDispatch: () => Promise<void>;
   logout: () => void;
 }
 
@@ -130,6 +139,7 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
   const [session, setSession] = useState<DriverSession>(FIRST_RUN_SESSION);
   const [profile, setProfile] = useState<DriverProfile>(INITIAL_DRIVER);
   const [documents, setDocuments] = useState<KycDocument[]>(INITIAL_DOCUMENTS);
+  const [kyc, setKyc] = useState<PartnerState | null>(null);
   const [shift, setShift] = useState<ShiftState>(freshShift);
   const [incomingRequest, setIncomingRequest] = useState<EmergencyRequest | null>(null);
   const [activeTrip, setActiveTrip] = useState<ActiveTripState>(IDLE_TRIP);
@@ -140,11 +150,12 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
 
   // Load once; nothing is saved until this finishes, so defaults never overwrite stored data.
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((raw) => {
+    Promise.all([AsyncStorage.getItem(STORAGE_KEY), loadSession()])
+      .then(([raw, apiSession]) => {
         if (!raw) return;
         const p = JSON.parse(raw);
-        if (p.session) setSession(p.session);
+        // Signed in only while the server session exists.
+        if (p.session) setSession(apiSession ? p.session : { ...p.session, isLoggedIn: false });
         if (p.profile) setProfile(p.profile);
         if (p.documents) setDocuments(p.documents);
         if (p.trips) setTrips(p.trips);
@@ -177,24 +188,75 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
     return () => clearInterval(interval);
   }, [activeTrip.stage]);
 
-  const offerRequest = useCallback(() => {
-    const sample = SAMPLE_EMERGENCY_REQUESTS[Math.floor(Math.random() * SAMPLE_EMERGENCY_REQUESTS.length)];
-    setIncomingRequest({ ...sample, id: 'req_' + Date.now(), createdAt: Date.now() });
-    setShift((s) => ({ ...s, offered: s.offered + 1 }));
+  /** Server trip → the active-trip state the trip screens render. */
+  const showTrip = useCallback((t: ServerTrip | null) => {
+    if (!t || !(t.status in STAGE_FOR_STATUS)) {
+      setActiveTrip((prev) => (prev.stage === 'IDLE' ? prev : IDLE_TRIP));
+      return;
+    }
+    const stage = STAGE_FOR_STATUS[t.status as keyof typeof STAGE_FOR_STATUS];
+    setActiveTrip((prev) => ({
+      ...IDLE_TRIP,
+      stage,
+      request: toEmergencyRequest(t),
+      progress: prev.request?.id === t.id && prev.stage === stage ? prev.progress : stage === 'REACHED' || stage === 'ARRIVED' ? 1 : 0.1,
+      startedAt: prev.request?.id === t.id ? prev.startedAt : Date.now(),
+    }));
   }, []);
 
-  // Demo dispatch: while online and free, a request arrives on its own after a short wait.
-  // The backend will replace this with push / socket events.
-  const canReceive = hydrated && session.isOnboarded && isOnline && activeTrip.stage === 'IDLE' && !incomingRequest;
-  const scheduled = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadTrips = useCallback(() => {
+    driverApi.trips().then((list) => setTrips(list.map(toTripRecord))).catch(() => {});
+  }, []);
+
+  /** Server is the source of truth for online status, offers and the active trip (Phase 5). */
+  const syncDispatch = useCallback(async () => {
+    try {
+      const s = await driverApi.state();
+      setShift((sh) => {
+        const base = sh.day === today() ? sh : freshShift();
+        if (s.presence.online && !base.onlineSince) return { ...base, onlineSince: Date.parse(s.presence.onlineSince || '') || Date.now() };
+        if (!s.presence.online && base.onlineSince) return { ...base, bankedMs: base.bankedMs + (Date.now() - base.onlineSince), onlineSince: null };
+        return base;
+      });
+      setIncomingRequest(s.offer ? toEmergencyRequest(s.offer) : null);
+      showTrip(s.trip);
+      if (s.presence.online || s.trip) startLocation();
+    } catch {
+      // Offline or not approved yet — keep what we have.
+    }
+  }, [showTrip]);
+
+  // Live connection while signed in and approved: offers arrive instantly.
+  const live = hydrated && session.isLoggedIn && session.kycStatus === 'approved';
   useEffect(() => {
-    if (!canReceive) return;
-    const [min, max] = REQUEST_DELAY_MS;
-    scheduled.current = setTimeout(offerRequest, min + Math.random() * (max - min));
+    if (!live) return;
+    connectLive({
+      connect: () => syncDispatch(),
+      'offer:new': (o: ServerTrip) => {
+        setIncomingRequest(toEmergencyRequest(o));
+        setShift((s) => ({ ...s, offered: s.offered + 1 }));
+      },
+      'offer:expired': (o: { id: string }) => setIncomingRequest((r) => (r?.id === String(o.id) ? null : r)),
+      'offer:withdrawn': (o: { id: string }) => setIncomingRequest((r) => (r?.id === String(o.id) ? null : r)),
+      'trip:assigned': (t: ServerTrip) => {
+        setIncomingRequest(null);
+        showTrip(t);
+      },
+      'trip:cancelled': (o: { id: string; reason?: string }) => {
+        setActiveTrip((prev) => {
+          if (prev.request?.id !== String(o.id)) return prev;
+          Alert.alert('Trip cancelled', o.reason ? `Cancelled: ${o.reason}` : 'This trip was cancelled by dispatch.');
+          return IDLE_TRIP;
+        });
+        loadTrips();
+      },
+    });
+    loadTrips();
     return () => {
-      if (scheduled.current) clearTimeout(scheduled.current);
+      disconnectLive();
+      stopLocation();
     };
-  }, [canReceive, offerRequest]);
+  }, [live, syncDispatch, showTrip, loadTrips]);
 
   const todayTrips = trips.filter((t) => t.date.startsWith('Today'));
   const onlineMs = shift.bankedMs + (shift.onlineSince ? Date.now() - shift.onlineSince : 0);
@@ -208,82 +270,147 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
 
   const loginPhone = (phone: string) => setSession((s) => ({ ...s, phone }));
 
-  const verifyOtp = (_otp: string) => {
-    // Demo mode: any 6-digit code works until the SMS gateway is connected.
-    setSession((s) => ({ ...s, isLoggedIn: true }));
-    return true;
+  /**
+   * Server KYC → the fields the rest of the app already reads: session.kycStatus
+   * (approved or not), isOnboarded (application sent), documents, and profile.
+   */
+  const applyKyc = useCallback((state: PartnerState) => {
+    const p = state.partner;
+    const v = p.details?.vehicle || {};
+    setKyc(state);
+    setSession((s) => ({ ...s, isOnboarded: p.status !== 'draft', kycStatus: p.status === 'approved' ? 'approved' : 'pending' }));
+    setDocuments(
+      state.documents.map((d) => ({
+        id: d.type,
+        title: d.title,
+        description: d.description,
+        status: d.state === 'expired' ? 'missing' : d.state,
+        expiryDate: isoToDmy(d.document?.expiryDate) || undefined,
+        rejectionReason: d.state === 'expired' ? 'Expired — upload a valid one' : d.document?.rejectionReason || undefined,
+      })),
+    );
+    setProfile((pr) => ({
+      ...pr,
+      ...(p.displayName ? { name: p.displayName } : {}),
+      ...(p.details?.email !== undefined ? { email: p.details.email } : {}),
+      ...(p.details?.experienceYears !== undefined ? { experienceYears: p.details.experienceYears } : {}),
+      ...(v.type ? { vehicleType: String(v.type).toUpperCase() as DriverProfile['vehicleType'] } : {}),
+      ...(v.plate ? { vehiclePlate: v.plate } : {}),
+      ...(v.model ? { vehicleModel: v.model } : {}),
+      ...(v.equipment ? { equipment: v.equipment } : {}),
+    }));
+  }, []);
+
+  const refreshKyc = useCallback(async () => {
+    try {
+      const state = await partnerApi.me();
+      applyKyc(state);
+      return state;
+    } catch {
+      return null;
+    }
+  }, [applyKyc]);
+
+  // Keep KYC in step with the server whenever the app opens signed in.
+  useEffect(() => {
+    if (hydrated && session.isLoggedIn) refreshKyc();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, session.isLoggedIn]);
+
+  /** Checks the code with the server, then signs in. Throws ApiError on a wrong/expired code. */
+  const verifyOtp = async (phone: string, otp: string) => {
+    const { user } = await authApi.verifyOtp(phone, otp);
+    const samePerson = session.phone === localPhone(user.phone);
+    // A different person on this phone starts fresh.
+    setSession((s) => (samePerson ? { ...s, isLoggedIn: true } : { ...FIRST_RUN_SESSION, phone: localPhone(user.phone), isLoggedIn: true }));
+    setProfile((p) => ({ ...(samePerson ? p : INITIAL_DRIVER), phone: localPhone(user.phone), ...(user.name ? { name: user.name } : {}) }));
+    if (!samePerson) setDocuments(INITIAL_DOCUMENTS);
+    // Where to go next comes from the server (KYC is reviewed in the admin panel).
+    const state = await partnerApi.me();
+    applyKyc(state);
+    return { isOnboarded: state.partner.status !== 'draft', kycStatus: state.partner.status === 'approved' ? ('approved' as const) : ('pending' as const) };
   };
+
+  // Session revoked on the server (blocked, signed out everywhere).
+  useEffect(() => setSessionExpiredHandler(() => setSession((s) => ({ ...s, isLoggedIn: false }))), []);
 
   const updateProfile = (details: Partial<DriverProfile>) => setProfile((p) => ({ ...p, ...details }));
 
-  const updateDocumentStatus = (id: string, status: KycDocument['status']) =>
-    setDocuments((docs) => docs.map((d) => (d.id === id ? { ...d, status } : d)));
-
-  const submitKyc = () => setSession((s) => ({ ...s, isOnboarded: true, kycStatus: 'pending' }));
-
-  const approveKyc = () => {
-    setDocuments((docs) => docs.map((d) => ({ ...d, status: 'approved' })));
-    setSession((s) => ({ ...s, kycStatus: 'approved', isOnboarded: true }));
+  const submitKyc = async () => {
+    applyKyc(await partnerApi.submit());
   };
 
-  const toggleOnline = () => {
+  const toggleOnline = async () => {
     if (activeTrip.stage !== 'IDLE') return; // cannot go offline during an emergency trip
-    setShift((s) => {
-      const base = s.day === today() ? s : freshShift();
-      return base.onlineSince
-        ? { ...base, bankedMs: base.bankedMs + (Date.now() - base.onlineSince), onlineSince: null }
-        : { ...base, onlineSince: Date.now() };
-    });
-    if (isOnline) setIncomingRequest(null);
+    const goingOnline = !isOnline;
+    try {
+      if (goingOnline && !(await startLocation())) {
+        Alert.alert('Location needed', 'Allow location access so emergencies near you can reach you.');
+        return;
+      }
+      await driverApi.setOnline(goingOnline);
+      if (!goingOnline) stopLocation();
+      setShift((s) => {
+        const base = s.day === today() ? s : freshShift();
+        return goingOnline
+          ? { ...base, onlineSince: base.onlineSince ?? Date.now() }
+          : base.onlineSince
+            ? { ...base, bankedMs: base.bankedMs + (Date.now() - base.onlineSince), onlineSince: null }
+            : base;
+      });
+      if (!goingOnline) setIncomingRequest(null);
+    } catch (e) {
+      if (goingOnline) stopLocation();
+      Alert.alert(goingOnline ? 'Could not go online' : 'Could not go offline', errorText(e));
+    }
   };
 
-  const triggerSimulatedRequest = () => {
-    if (!isOnline || activeTrip.stage !== 'IDLE' || incomingRequest) return;
-    if (scheduled.current) clearTimeout(scheduled.current);
-    offerRequest();
-  };
-
-  const acceptRequest = () => {
+  const acceptRequest = async () => {
     if (!incomingRequest) return;
-    setActiveTrip({ ...IDLE_TRIP, stage: 'TO_PICKUP', progress: 0.05, request: incomingRequest, startedAt: Date.now() });
-    setIncomingRequest(null);
-    setShift((s) => ({ ...s, accepted: s.accepted + 1 }));
+    const id = incomingRequest.id;
+    try {
+      const trip = await driverApi.accept(id);
+      setIncomingRequest(null);
+      showTrip(trip);
+      setShift((s) => ({ ...s, accepted: s.accepted + 1 }));
+    } catch (e) {
+      setIncomingRequest(null);
+      Alert.alert('Request no longer available', errorText(e));
+    }
   };
 
-  const declineRequest = (_reason?: string) => setIncomingRequest(null);
+  const declineRequest = (reason?: string) => {
+    const id = incomingRequest?.id;
+    setIncomingRequest(null);
+    // The server also times offers out on its own, so a failure here is harmless.
+    if (id) driverApi.decline(id, reason).catch(() => {});
+  };
 
-  const advanceTripStage = () =>
-    setActiveTrip((prev) => {
-      const stage = nextStage(prev.stage);
-      const progress = stage === 'TO_PICKUP' || stage === 'TO_HOSPITAL' ? 0.1 : stage === 'PATIENT_ON_BOARD' ? 0 : 1;
-      return { ...prev, stage, progress };
-    });
+  const advanceTripStage = async () => {
+    const id = activeTrip.request?.id;
+    if (!id || activeTrip.stage === 'REACHED') return; // REACHED → COMPLETED goes through completeTrip
+    try {
+      showTrip(await driverApi.advance(id));
+    } catch (e) {
+      Alert.alert('Could not update the trip', errorText(e));
+      syncDispatch();
+    }
+  };
 
-  const completeTrip = (cashCollected: boolean, rating: number) => {
+  const completeTrip = async (cashCollected: boolean, rating: number) => {
     const req = activeTrip.request;
     if (!req) return;
-    const share = driverShareOf(req.estimatedFare);
-    const tripMins = activeTrip.startedAt ? Math.max(1, Math.round((Date.now() - activeTrip.startedAt) / 60000)) : 18;
+    let done: ServerTrip;
+    try {
+      done = await driverApi.advance(req.id, cashCollected);
+    } catch (e) {
+      Alert.alert('Could not close the trip', errorText(e));
+      return;
+    }
+    const share = done.fare?.driverShare ?? driverShareOf(req.estimatedFare);
     const time = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
-
-    setTrips((prev) => [
-      {
-        id: 'tr_' + Date.now(),
-        bookingCode: req.bookingCode,
-        date: `Today, ${time}`,
-        patientName: req.patientName,
-        pickup: req.pickupAddress,
-        destination: req.hospitalName,
-        fare: req.estimatedFare,
-        driverShare: share,
-        distanceKm: req.distanceKm + req.hospitalDistanceKm,
-        durationMins: tripMins,
-        status: 'completed',
-        serviceType: req.serviceType,
-        paymentMode: cashCollected ? 'Cash' : 'Online',
-      },
-      ...prev,
-    ]);
+    setTrips((prev) => [toTripRecord(done), ...prev.filter((t) => t.id !== done.id)]);
+    // Earnings ledger stays on the phone until payouts arrive (Phase 6).
     setTransactions((prev) => [
       {
         id: 'tx_' + Date.now(),
@@ -297,15 +424,21 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
       ...prev,
     ]);
     setActiveTrip({ ...IDLE_TRIP, patientRating: rating });
+    loadTrips();
   };
 
   const logout = () => {
+    if (isOnline) driverApi.setOnline(false).catch(() => {});
+    disconnectLive();
+    stopLocation();
+    authApi.logout();
     setSession(FIRST_RUN_SESSION);
     setShift(freshShift());
     setIncomingRequest(null);
     setActiveTrip(IDLE_TRIP);
     setProfile(INITIAL_DRIVER);
     setDocuments(INITIAL_DOCUMENTS);
+    setKyc(null);
     setTrips(SAMPLE_PAST_TRIPS);
     setTransactions(SAMPLE_TRANSACTIONS);
   };
@@ -324,11 +457,12 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
     loginPhone,
     verifyOtp,
     updateProfile,
-    updateDocumentStatus,
+    kyc,
+    refreshKyc,
+    applyKyc,
     submitKyc,
-    approveKyc,
     toggleOnline,
-    triggerSimulatedRequest,
+    syncDispatch,
     acceptRequest,
     declineRequest,
     advanceTripStage,

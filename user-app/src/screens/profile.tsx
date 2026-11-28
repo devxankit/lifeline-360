@@ -9,7 +9,9 @@ import { AppBar, Avatar, BottomBar, Button, Chip, Field, IconButton, ListRow, Ra
 import { DuoIcon } from '../components/brand';
 import { colors, radius, service } from '../theme';
 import { bloodGroups } from '../data/catalog';
-import { Address, Contact, Member, useStore } from '../store/AppStore';
+import { Address, Contact, Member, dobToApi, useStore } from '../store/AppStore';
+import { authApi } from '../api/auth';
+import { ApiError } from '../api/client';
 
 /* ------------------------------------------------------------- Profile tab */
 
@@ -76,6 +78,7 @@ export function EditProfileScreen({ navigation }: any) {
   const [dob, setDob] = useState(user?.dob ?? '');
   const [blood, setBlood] = useState(user?.bloodGroup ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
+  const [saving, setSaving] = useState(false);
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <AppBar title="Edit profile" />
@@ -98,7 +101,26 @@ export function EditProfileScreen({ navigation }: any) {
         <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" />
       </ScrollView>
       <BottomBar>
-        <Button title="Save changes" style={{ flex: 1 }} disabled={name.trim().length < 2} onPress={() => { saveProfile({ name: name.trim(), gender, dob, bloodGroup: blood, email: email.trim() }); navigation.goBack(); }} />
+        <Button
+          title="Save changes"
+          style={{ flex: 1 }}
+          disabled={name.trim().length < 2}
+          loading={saving}
+          onPress={async () => {
+            const profile = { name: name.trim(), gender, dob, bloodGroup: blood, email: email.trim() };
+            setSaving(true);
+            try {
+              await authApi.updateMe({ ...profile, gender: gender as 'Male' | 'Female' | 'Other' | '', dob: dobToApi(dob) });
+              saveProfile(profile);
+              navigation.goBack();
+            } catch (e) {
+              const err = e as ApiError;
+              Alert.alert('Could not save', err.fieldErrors ? Object.values(err.fieldErrors)[0] : err.message);
+            } finally {
+              setSaving(false);
+            }
+          }}
+        />
       </BottomBar>
     </KeyboardAvoidingView>
   );

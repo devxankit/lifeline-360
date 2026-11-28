@@ -1,80 +1,134 @@
-# Backend — Vrushahi Group API
+# Lifeline 360 — Backend API
 
-Express 4 (ESM) serving the Contact and Career form endpoints.
+Express 4 (ESM) + MongoDB (Mongoose). Serves the User, Driver and Partner apps,
+the website and the Master Admin panel. Build plan: `docs/BACKEND-MASTER-PLAN.md`.
 
 ```bash
 npm install
-cp .env.example .env
-npm run dev      # http://localhost:5000
+cp .env.example .env    # then fill in values
+npm run seed            # default admin roles + first Super Admin (+ demo app accounts in dev)
+npm run dev             # http://localhost:5000
 ```
-
-## Endpoints
-
-| Method | Path           | Body                | Notes |
-|--------|----------------|---------------------|-------|
-| GET    | `/api/health`  | —                   | uptime probe |
-| POST   | `/api/contact` | JSON                | name, email, phone, message |
-| POST   | `/api/career`  | multipart/form-data | contact fields + address, designation, resume |
-
-Success is `{ success: true, message }`. Failures are
-`{ success: false, message, fieldErrors?, code? }`, where `fieldErrors` is a
-`{ field: message }` map the frontend drops onto the matching inputs.
 
 ## Layout
 
 ```
 src/
-  config/env.js       all configuration, with warnings for anything unset
-  config/mailer.js    cached SMTP transport
-  routes/             health + form routes
-  controllers/        form.controller.js
-  services/           mail.service.js, captcha.service.js
-  validation/         formSchemas.js (Zod)
-  middleware/         validate, honeypot, rateLimiter, upload, errorHandler
-  templates/          formEmail.js — HTML + text email bodies
-  utils/              ApiError, html escaping
+  config/       env.js (all settings), db.js, mailer.js, permissions.js (admin permission catalogue + default roles)
+  models/       auth/ (User, AdminUser, AdminRole, Otp, RefreshToken, Device), system/ (AuditLog)
+  controllers/  auth/ (mobile-app sign-in), admin/ (auth, staff, roles, users, audit, dashboard)
+  routes/       index.js → v1/ (auth.routes.js, admin/)
+  services/     otp, sms (console | msg91 | twilio), token, audit, mail, captcha
+  middleware/   authMiddleware (protect, requireRole, protectAdmin, requirePermission), validate, rateLimiter, errorHandler
+  validation/   Zod schemas
+  utils/        ApiError, crypto (hashing, AES, TOTP), pagination, html
+  scripts/      seed.js
 ```
 
-## Email
+## Responses
 
-`MAIL_PROVIDER` picks the transport:
+Success: `{ success: true, data, meta? }` · Failure: `{ success: false, message, code?, fieldErrors? }`.
+`fieldErrors` maps field → message so forms can show it next to the input.
 
-- `console` (default) — logs the message instead of sending it, so the forms work
-  end to end with no mail account. Startup warns while this is active.
-- `smtp` — Nodemailer; set `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`.
-  Credentials are verified at boot.
-- `resend` — the Resend HTTP API; set `RESEND_API_KEY`. Uses global `fetch`, no SDK.
+## Authentication
 
-`MAIL_TO` is where submissions land. It currently defaults to `info@vrushahi.com`
-— **confirm the real inbox before launch** (PRD B11.5). The legacy PHP mailed
-`techdeshpande@gmail.com`, which looks like a developer's personal address, so it
-is deliberately not the default.
+**Mobile apps** (phone + OTP). Send `Authorization: Bearer <accessToken>`.
 
-## Spam protection
+| Method | Path | Body |
+|---|---|---|
+| POST | `/api/v1/auth/otp/send` | `{ phone, app: user\|driver\|partner }` |
+| POST | `/api/v1/auth/otp/verify` | `{ phone, app, code, role? }` → `{ accessToken, refreshToken, isNewUser, user }`. Partner app first sign-in needs `role: vendor\|caretaker`. |
+| POST | `/api/v1/auth/refresh` | `{ refreshToken }` → new pair (old one is revoked; reusing it signs out every device in that chain) |
+| POST | `/api/v1/auth/logout` · `/logout-all` | `{ refreshToken, fcmToken? }` |
+| GET/PATCH/DELETE | `/api/v1/auth/me` | profile; DELETE = account deletion (store requirement) |
+| POST | `/api/v1/auth/devices` | `{ fcmToken, platform }` for push |
 
-Four layers, none of which asks the user to solve anything:
+Access tokens last 15 minutes, refresh tokens 30 days. Store both in the Keychain / Keystore.
 
-1. **Rate limiting** — 5 submissions per IP per 15 minutes (`express-rate-limit`).
-2. **Honeypot** — a hidden `website` field; any value rejects the submission.
-   The rejection message is deliberately vague, and the Zod schema deliberately
-   does *not* validate this field, so the response never names the trap.
-3. **Timing** — `formStartedAt` is stamped when the form mounts; anything
-   completed under `MIN_FORM_FILL_MS` (3s) or over `MAX_FORM_AGE_MS` (6h) is rejected.
-4. **Turnstile** — written and dormant. Set `TURNSTILE_SECRET_KEY` plus the
-   frontend's `VITE_TURNSTILE_SITE_KEY` and verification activates. It fails
-   closed: if Cloudflare is unreachable the submission is refused, not waved through.
+**Admin panel** (email + password, optional two-step code). Tokens are httpOnly cookies; every
+non-GET request must send `X-Requested-With: XMLHttpRequest`.
 
-This replaces the legacy math-captcha image (`form/img.php` + a bundled TTF) and
-its PHP-session lockout, which a bot defeated simply by not sending the cookie.
+`/api/v1/admin/auth/`: `login`, `2fa/verify`, `refresh`, `logout`, `forgot-password`, `reset-password`,
+`me` (GET/PATCH), `change-password`, `2fa/setup`, `2fa/enable`, `2fa/disable`.
 
-## Resume uploads
+Admin resources (each checks a permission from `config/permissions.js`):
+`/api/v1/admin/dashboard`, `/staff`, `/roles`, `/roles/permissions`, `/users`, `/users/:id/status`, `/audit-logs`,
+`/settings` (GET registry + values, PATCH `{ values }`), `/zones`, `/banners`, `/faqs`, `/legal-pages` (list/get/POST/PUT/DELETE),
+`/media` (POST image, multipart `file`), `/enquiries` (list, PATCH status/owner/note), `/catalog/:list` (see below).
+Lists accept `?page&limit&sort&search` and return `meta: { page, limit, total, pages }`.
 
-Held in memory and attached directly to the outgoing email — applicant CVs are
-never written to disk. PDF and Word only, checked on both extension and MIME
-type, capped at `MAX_UPLOAD_BYTES` (5 MB).
+## Public content (no sign-in)
 
-## Deployment note
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/v1/public/bootstrap?app=web\|user\|driver\|partner` | Settings that app may see, service on/off, live banners |
+| GET | `/api/v1/public/faqs?app=…` | Grouped by category |
+| GET | `/api/v1/public/legal/:slug` | `privacy-policy`, `terms`, … |
+| GET | `/api/v1/public/banners?app=…&placement=…` | Only active, in-schedule banners |
+| GET | `/api/v1/public/serviceability?pincode=` | Which zone / services serve a pincode |
+| GET | `/api/v1/public/media/:id` | Images uploaded in the admin panel (stored in MongoDB) |
+| POST | `/api/v1/public/enquiries/:kind` | `contact`, `partner`, `ambulance`, `blood` — website forms; saved, then emailed to the team |
+| GET | `/api/v1/public/catalog` | Every active catalogue list + `version` (the User app caches by version) |
+| GET | `/api/v1/public/catalog/:list` | One list, e.g. `hospitals?ayushman=true&city=Pune`, `medicines?category=fever` |
+| GET | `/api/v1/public/hospital-cities?ayushman=true` | States/cities with hospitals and a centre point |
 
-Set `TRUST_PROXY` to the real number of reverse proxies in front of the app.
-`express-rate-limit` needs an accurate client IP and rejects a blanket `true`,
-because that would let any caller spoof `X-Forwarded-For` and bypass the limiter.
+**Catalogue** lists (`specialties`, `doctors`, `medicine-categories`, `medicines`, `lab-tests`, `lab-slots`,
+`nursing-services`, `ambulance-types`, `hospitals`, `blood-banks`, `membership-plans`, `membership-benefits`) are
+defined once in `src/config/catalogRegistry.js` (validation, references, filters). Admin CRUD lives at
+`/api/v1/admin/catalog/:list`; every item has a permanent `code` that the apps use as its id, and items that others
+reference can't be deleted or have their code changed while in use.
+
+Settings are defined in `src/config/settingsRegistry.js`: add a field there and it appears in Admin → Settings
+and (if `public`) in bootstrap. `npm run seed` loads the website's FAQs and legal pages from
+`src/scripts/seed-data/website-content.json` only when those collections are empty.
+
+## Partners & KYC (Phase 4)
+
+Driver app and Partner app (`Authorization: Bearer …`), mounted at `/api/v1/partner` — the role comes from the app:
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/me` | Profile, document checklist (`missing / pending / approved / rejected / expired`) and `blockers` |
+| PUT | `/profile` | Role-specific details (`validation/partnerSchemas.js`); drivers include `details.vehicle` |
+| PUT | `/bank` | Account number is encrypted; only `last4` is ever returned |
+| POST | `/documents/:type` | Multipart `file` (JPG/PNG/WebP/PDF ≤ 5 MB, checked by content) + `number`, `expiryDate` |
+| POST | `/submit` | Sends the application to the admin KYC queue |
+| GET | `/files/:id` | The partner's own uploads only |
+
+Admin: `/api/v1/admin/partners?role&status&search` (KYC queue = `status=pending`, longest waiting first),
+`/partners/:id`, `POST /partners/:id/documents/:type/review` (approve/reject + reason),
+`POST /partners/:id/review` (approve / reject / suspend / reinstate), `/files/:id`, `/kyc-doc-types`.
+KYC files are stored in MongoDB (`PrivateFile`) and are never served by the public media route.
+
+## Ambulance dispatch (Phase 5)
+
+Customer (User app, `/api/v1/app/ambulance`): `POST /estimate`, `POST /bookings`, `GET /bookings`, `GET /bookings/:id`,
+`POST /bookings/:id/cancel` (before the patient is on board), `POST /bookings/:id/retry` (after `no_driver`).
+
+Driver (`/api/v1/driver`, approved drivers only): `GET /state`, `POST /status { online }`, `POST /location`,
+`POST /offers/:id/accept`, `POST /offers/:id/decline`, `POST /trips/:id/advance` (accepted → arrived → on_board →
+reached → completed), `GET /trips`.
+
+Admin: `GET /operations/live`, `GET /bookings/ambulance`, `GET /bookings/ambulance/:id`,
+`POST /bookings/ambulance/:id/assign { driverId }`, `POST /bookings/ambulance/:id/cancel { reason }`.
+
+**Live updates**: Socket.IO at path `/api/socket.io`. Apps connect with `auth: { token: accessToken }`; the admin
+panel connects with its cookie. Events: `offer:new`, `offer:expired`, `offer:withdrawn`, `trip:assigned`,
+`trip:cancelled`, `trip:update` (driver); `booking:update`, `driver:location` (customer, after `booking:watch`);
+`ops:booking`, `ops:driver` (admins with `operations.view`). Drivers may emit `driver:location { lat, lng }`.
+Timers run in-process (one server); `recoverDispatch()` re-arms them on start. Customer and driver phone numbers
+are not shared with each other (masked calling comes with the provider).
+
+## OTP & SMS
+
+`SMS_PROVIDER=console` prints codes to the server log. `OTP_DEV_CODE` sets a fixed code for local testing; in
+production it only works for numbers in `OTP_TEST_PHONES` (app-store reviewers). Set `SMS_PROVIDER=msg91` with
+`MSG91_AUTH_KEY` + a DLT-approved `MSG91_OTP_TEMPLATE_ID` to send real SMS.
+
+## Security notes
+
+- Rate limits: API 120/min per IP; OTP sends 20 and checks 40 per 15 min per IP, plus a 30 s per-phone cooldown and 5 tries per code; admin sign-in 20 per 15 min per IP, and 5 wrong passwords lock the account for 15 minutes.
+- Admin password changes, disabling and role changes sign the person out everywhere.
+- Every admin change and sign-in is written to the audit log.
+- Set `TRUST_PROXY` to the real number of proxies in front of the app.
+- Production needs `JWT_ACCESS_SECRET`, `ENCRYPTION_KEY` (never change after launch) and `SEED_ADMIN_PASSWORD`. Serve the panel and API from the same site (e.g. `admin.` and `api.` on one domain) so the cookies work.

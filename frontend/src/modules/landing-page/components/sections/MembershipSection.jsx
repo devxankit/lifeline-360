@@ -1,3 +1,4 @@
+import { useMembership } from '@/context/SiteDataContext'
 import Reveal from '@/components/motion/Reveal'
 import StaggerGroup from '@/components/motion/StaggerGroup'
 import StaggerItem from '@/components/motion/StaggerItem'
@@ -5,11 +6,11 @@ import Button from '@/components/ui/Button'
 import Container from '@/components/ui/Container'
 import Icon from '@/components/ui/Icon'
 import SectionHeading from '@/components/ui/SectionHeading'
-import { membershipBenefits } from '../../data/membership'
 import PlanToggle from '../common/PlanToggle'
 import MembershipCard from '../mockups/MembershipCard'
 
 export default function MembershipSection() {
+  const { membershipBenefits } = useMembership()
   return (
     <section className="relative overflow-hidden bg-ink-50/70 py-20 sm:py-28">
       <Container

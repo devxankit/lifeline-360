@@ -5,6 +5,9 @@ import { siteConfig } from '@/config/site'
  * Scope of Work commits to; anything still being decided (prices, the final
  * benefit list) says so plainly. `featured` items also appear on the landing
  * page.
+ *
+ * These are the built-in copy: the live questions are edited in Admin → Website
+ * CMS → FAQs (seeded from this file) and loaded by context/SiteDataContext.jsx.
  */
 export const faqCategories = [
   {
@@ -164,21 +167,3 @@ export const faqCategories = [
     ],
   },
 ]
-
-export const featuredFaqs = faqCategories.flatMap((category) =>
-  category.items.filter((item) => item.featured)
-)
-
-export const getFaqCategory = (id) => faqCategories.find((category) => category.id === id)
-
-/** Questions for one service page: its own first, topped up with general ones. */
-export function getFaqsForService(slug, limit = 4) {
-  const specific = faqCategories
-    .flatMap((category) => category.items)
-    .filter((item) => item.services?.includes(slug))
-  const general = getFaqCategory('general').items.filter(
-    (item) => !specific.includes(item)
-  )
-
-  return [...specific, ...general].slice(0, limit)
-}

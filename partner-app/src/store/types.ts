@@ -1,3 +1,5 @@
+import type { PartnerState as ServerKyc } from '../api/partner';
+
 export type PartnerRole = 'vendor' | 'caretaker';
 
 export type KycStatus = 'missing' | 'pending' | 'approved' | 'rejected';
@@ -243,6 +245,8 @@ export interface PartnerState {
   caretakerProfile: CaretakerProfile;
   documents: Record<PartnerRole, KycDocumentItem[]>;
   approvedAt?: number;
+  /** Onboarding state from the server (Phase 4); the fields above are kept in step with it. */
+  kyc?: ServerKyc | null;
 
   isStoreOpen: boolean;
   orders: VendorOrder[];

@@ -44,6 +44,8 @@ export interface EmergencyRequest {
   estimatedFare: number;
   serviceType: string;
   createdAt: number;
+  /** When the server stops waiting for this driver (live offers only). */
+  expiresAt?: number;
 }
 
 export interface TripRecord {

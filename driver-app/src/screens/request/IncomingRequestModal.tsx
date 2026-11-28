@@ -24,7 +24,9 @@ export default function IncomingRequestModal() {
   const nav = useNavigation<any>();
   const insets = useSafeAreaInsets();
   const { incomingRequest, acceptRequest, declineRequest } = useDriverStore();
-  const [secondsLeft, setSecondsLeft] = useState(30);
+  // Count down to the server's deadline (the offer moves to the next driver then).
+  const [maxSeconds] = useState(() => (incomingRequest?.expiresAt ? Math.max(1, Math.round((incomingRequest.expiresAt - Date.now()) / 1000)) : 30));
+  const [secondsLeft, setSecondsLeft] = useState(maxSeconds);
 
   const focused = useIsFocused();
   useKeepAwake();
@@ -36,12 +38,12 @@ export default function IncomingRequestModal() {
     return () => Vibration.cancel();
   }, [focused]);
 
-  // 30-second countdown; it pauses while the decline sheet is open on top.
+  // Real-time countdown (keeps running under the decline sheet — the server's clock doesn't pause).
   useEffect(() => {
-    if (!focused || secondsLeft <= 0) return;
+    if (secondsLeft <= 0) return;
     const t = setTimeout(() => setSecondsLeft((v) => v - 1), 1000);
     return () => clearTimeout(t);
-  }, [focused, secondsLeft]);
+  }, [secondsLeft]);
 
   // Time ran out: the request goes to the next ambulance.
   useEffect(() => {
@@ -82,7 +84,7 @@ export default function IncomingRequestModal() {
       <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 20 }}>
         {/* Central 30-sec Countdown Ring */}
         <View style={{ alignItems: 'center', marginVertical: 14 }}>
-          <CountdownRing seconds={secondsLeft} maxSeconds={30} size={110} />
+          <CountdownRing seconds={secondsLeft} maxSeconds={maxSeconds} size={110} />
           <T size={12} color={colors.navyMuted} style={{ marginTop: 8 }}>
             Swipe below before timer expires
           </T>

@@ -7,7 +7,7 @@ import HoneypotField from '@/components/forms/HoneypotField'
 import SubmitButton from '@/components/forms/SubmitButton'
 import Icon from '@/components/ui/Icon'
 import { isEnquiryApiEnabled } from '@/config/env'
-import { siteConfig } from '@/config/site'
+import { useSiteConfig } from '@/context/SiteDataContext'
 import { useFormSubmit } from '@/hooks/useFormSubmit'
 import { ambulanceBookingSchema } from '../../schemas'
 import { submitAmbulanceBooking } from '../../services/enquiryService'
@@ -19,6 +19,7 @@ import PreviewNotice from '../common/PreviewNotice'
  * browser; the coordinates stay on the device until the form is sent.
  */
 export default function AmbulanceBookingForm({ hospital }) {
+  const siteConfig = useSiteConfig()
   const [locating, setLocating] = useState(false)
 
   const {

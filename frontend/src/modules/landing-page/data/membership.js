@@ -83,3 +83,7 @@ export const sampleMember = {
   memberId: 'L360 2026 0481',
   validTill: '31 Mar 2027',
 }
+
+/** Plan price for display: numbers from the admin panel become “₹2,999”; text is shown as written. */
+export const formatPlanPrice = (price) =>
+  typeof price === 'number' ? `₹${price.toLocaleString('en-IN')}` : price

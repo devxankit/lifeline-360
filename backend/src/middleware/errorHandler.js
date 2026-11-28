@@ -30,13 +30,25 @@ export function errorHandler(err, req, res, next) {
     code = err.code
 
     if (err.code === 'LIMIT_FILE_SIZE') {
-      const limitMb = Math.round(env.upload.maxFileSizeBytes / (1024 * 1024))
+      const field = err.field || 'file'
+      const limitMb = field === 'resume' ? Math.round(env.upload.maxFileSizeBytes / (1024 * 1024)) : 2
       message = 'Please correct the highlighted fields.'
-      fieldErrors = { resume: `File is too large. Maximum size is ${limitMb} MB.` }
+      fieldErrors = { [field]: `File is too large. Maximum size is ${limitMb} MB.` }
     } else {
       message = 'Please correct the highlighted fields.'
-      fieldErrors = { resume: 'That file could not be accepted.' }
+      fieldErrors = { [err.field || 'file']: 'That file could not be accepted.' }
     }
+  } else if (err.name === 'CastError') {
+    // A malformed id in the URL is a missing record, not a server fault.
+    statusCode = 404
+    message = 'Not found'
+    code = 'NOT_FOUND'
+  } else if (err.code === 11000) {
+    statusCode = 409
+    message = 'That record already exists.'
+    code = 'DUPLICATE'
+    const field = Object.keys(err.keyValue || {})[0]
+    if (field) fieldErrors = { [field]: 'Already in use' }
   } else if (err.status === 404 || err.statusCode === 404) {
     statusCode = 404
     message = err.message

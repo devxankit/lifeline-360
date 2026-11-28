@@ -12,6 +12,9 @@ export const env = {
    * preview mode and say so on screen, rather than pretending to send.
    */
   enquiryApiUrl: import.meta.env.VITE_ENQUIRY_API_URL || '',
+
+  /** Backend API base used by the admin panel (and later the Lab / Blood Bank panels). */
+  apiUrl: import.meta.env.VITE_API_URL || '/api/v1',
 }
 
 /** True once an enquiry endpoint has been configured. */

@@ -6,12 +6,13 @@ import Seo from '@/components/seo/Seo'
 import Button from '@/components/ui/Button'
 import Container from '@/components/ui/Container'
 import Icon from '@/components/ui/Icon'
-import { siteConfig } from '@/config/site'
+import { useSiteConfig } from '@/context/SiteDataContext'
 import supportAgent from '../assets/images/support-agent.webp'
 import PageHero from '../components/common/PageHero'
 import ContactForm from '../components/forms/ContactForm'
 
 export default function ContactPage() {
+  const siteConfig = useSiteConfig()
   const [searchParams] = useSearchParams()
   const topic = searchParams.get('topic') ?? ''
   const { phone, phoneHref, email, emailHref, partnerEmail, partnerEmailHref, address } =

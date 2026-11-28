@@ -1,0 +1,62 @@
+import AmbulanceBooking from '../../models/bookings/AmbulanceBooking.js'
+import DriverPresence from '../../models/partners/DriverPresence.js'
+import { acceptOffer, advanceTrip, bookingOut, endOffer, setOnline, updateLocation } from '../../services/dispatch.service.js'
+import { distanceKm, etaMinutes } from '../../services/geo.js'
+import { ApiError } from '../../utils/ApiError.js'
+
+const presenceOut = (p) => ({ online: Boolean(p?.online), onlineSince: p?.onlineSince ?? null, location: p?.location ?? null, locationAt: p?.locationAt ?? null })
+
+/** GET /api/v1/driver/state — online status, any offer on screen, and the active trip. */
+export async function state(req, res) {
+  const presence = await DriverPresence.findOne({ user: req.user._id }).lean()
+  let offer = null
+  let trip = null
+  if (presence?.busyWith) {
+    const b = await AmbulanceBooking.findById(presence.busyWith)
+    if (b?.status === 'searching' && String(b.offer?.driver) === String(req.user._id)) {
+      const km = distanceKm(presence.location, b.pickup?.location)
+      offer = { ...bookingOut(b, 'driver'), offer: { expiresAt: b.offer.expiresAt, seconds: Math.max(0, Math.round((b.offer.expiresAt - Date.now()) / 1000)), distanceToPickupKm: km == null ? null : Math.round(km * 10) / 10, etaMinutes: etaMinutes(km) } }
+    } else if (b && String(b.driver) === String(req.user._id) && ['accepted', 'arrived', 'on_board', 'reached'].includes(b.status)) {
+      trip = bookingOut(b, 'driver')
+    }
+  }
+  res.json({ success: true, data: { presence: presenceOut(presence), offer, trip } })
+}
+
+/** POST /api/v1/driver/status  { online } */
+export async function status(req, res) {
+  const presence = await setOnline(req.user, req.body.online)
+  res.json({ success: true, data: { presence: presenceOut(presence) } })
+}
+
+/** POST /api/v1/driver/location  { lat, lng, heading?, accuracy? } — sockets can send `driver:location` instead. */
+export async function location(req, res) {
+  const presence = await updateLocation(req.user._id, req.body)
+  if (!presence) throw new ApiError(409, 'Go online to share your location', { code: 'OFFLINE' })
+  res.json({ success: true })
+}
+
+/** POST /api/v1/driver/offers/:id/accept */
+export async function accept(req, res) {
+  const b = await acceptOffer(req.user._id, req.params.id)
+  res.json({ success: true, data: bookingOut(b, 'driver') })
+}
+
+/** POST /api/v1/driver/offers/:id/decline  { reason } */
+export async function decline(req, res) {
+  const ok = await endOffer(req.params.id, req.user._id, 'declined', req.body.reason)
+  if (!ok) throw new ApiError(409, 'This request is no longer available.', { code: 'OFFER_GONE' })
+  res.json({ success: true })
+}
+
+/** POST /api/v1/driver/trips/:id/advance  { paymentCollected? } — next stage. */
+export async function advance(req, res) {
+  const b = await advanceTrip(req.user._id, req.params.id, req.body)
+  res.json({ success: true, data: bookingOut(b, 'driver') })
+}
+
+/** GET /api/v1/driver/trips — the driver's finished and cancelled trips. */
+export async function trips(req, res) {
+  const items = await AmbulanceBooking.find({ driver: req.user._id, status: { $in: ['completed', 'cancelled'] } }).sort({ createdAt: -1 }).limit(100)
+  res.json({ success: true, data: items.map((b) => bookingOut(b, 'driver')) })
+}

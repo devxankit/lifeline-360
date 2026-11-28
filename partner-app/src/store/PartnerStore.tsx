@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { loadSession, setSessionExpiredHandler } from '../api/client';
+import { isoToDmy, type PartnerState as ServerKyc } from '../api/partner';
 import {
   CARE_SERVICES,
   CARETAKER_PROFILE,
@@ -24,10 +26,12 @@ import {
   Booking,
   CaretakerProfile,
   DayKey,
+  KycDocumentItem,
   LedgerEntry,
   Medicine,
   OrderItem,
   PartnerRole,
+  PartnerSession,
   PartnerState,
   Settings,
   SlotKey,
@@ -129,13 +133,16 @@ export function nextOpenSlot(state: Pick<PartnerState, 'schedule' | 'leaveDates'
 export type Action =
   | { type: 'HYDRATE'; state: PartnerState }
   | { type: 'LOGIN_PHONE'; phone: string }
-  | { type: 'VERIFY_OTP' }
+  | { type: 'VERIFY_OTP'; role: PartnerRole }
+  | { type: 'SESSION_ENDED' }
   | { type: 'SELECT_ROLE'; role: PartnerRole }
   | { type: 'SAVE_VENDOR_PROFILE'; patch: Partial<VendorProfile>; details?: boolean }
   | { type: 'SAVE_CARETAKER_PROFILE'; patch: Partial<CaretakerProfile>; details?: boolean }
   | { type: 'UPLOAD_DOC'; docId: string; docNumber?: string; expiryDate?: string; now: number }
   | { type: 'SUBMIT_KYC' }
   | { type: 'APPROVE_KYC'; now: number }
+  /** Server onboarding state → session, profile and documents (see kycFromServer). */
+  | { type: 'KYC_SYNC'; kyc: ServerKyc; now: number }
   | { type: 'LOGOUT'; now: number }
   | { type: 'SET_OPEN'; open: boolean; now: number }
   | { type: 'SET_AVAILABLE'; available: boolean; now: number }
@@ -186,6 +193,97 @@ const addLedger = (s: PartnerState, role: PartnerRole, e: LedgerEntry): PartnerS
   ledger: { ...s.ledger, [role]: [...s.ledger[role], e] },
 });
 
+const KYC_STATUS: Record<ServerKyc['partner']['status'], PartnerSession['kycStatus']> = {
+  draft: 'missing',
+  pending: 'pending',
+  approved: 'approved',
+  rejected: 'rejected',
+  suspended: 'rejected',
+};
+
+/**
+ * Applies the server's onboarding state. The server is the source of truth for
+ * role, profile, documents and approval; the first approval also runs the
+ * existing APPROVE_KYC step (welcome notification, first demo arrival).
+ */
+/** The session as the server sees it (used by the reducer and to route on launch). */
+export function sessionFromServer(session: PartnerSession, kyc: ServerKyc): PartnerSession {
+  const p = kyc.partner;
+  if (p.role !== 'vendor' && p.role !== 'caretaker') return session;
+  return {
+    ...session,
+    role: p.role,
+    detailsDone: p.profileCompleted,
+    kycStatus: session.kycStatus === 'approved' && p.status === 'approved' ? 'approved' : KYC_STATUS[p.status],
+  };
+}
+
+export function kycFromServer(s: PartnerState, kyc: ServerKyc, now: number): PartnerState {
+  const p = kyc.partner;
+  if (p.role !== 'vendor' && p.role !== 'caretaker') return s;
+  const role = p.role;
+  const d = p.details || {};
+  const documents: KycDocumentItem[] = kyc.documents.map((c) => ({
+    id: c.type,
+    title: c.title,
+    description: c.description,
+    numberLabel: c.numberLabel || undefined,
+    needsExpiry: c.needsExpiry || undefined,
+    status: c.state === 'expired' ? 'rejected' : c.state,
+    docNumber: c.document?.number || undefined,
+    expiryDate: isoToDmy(c.document?.expiryDate) || undefined,
+    uploadedAt: c.document ? Date.parse(c.document.uploadedAt) : undefined,
+  }));
+  let next: PartnerState = {
+    ...s,
+    kyc,
+    session: sessionFromServer(s.session, kyc),
+    documents: { ...s.documents, [role]: documents },
+  };
+  if (p.profileCompleted) {
+    next =
+      role === 'vendor'
+        ? {
+            ...next,
+            vendorProfile: {
+              ...next.vendorProfile,
+              storeName: p.displayName,
+              ownerName: d.ownerName ?? '',
+              pharmacistName: d.pharmacistName ?? '',
+              pharmacistReg: d.pharmacistReg ?? '',
+              drugLicence: d.drugLicence ?? '',
+              gstin: d.gstin ?? '',
+              address: d.address ?? '',
+              area: p.area,
+              city: p.city,
+              pincode: d.pincode ?? '',
+              opensAt: d.opensAt ?? next.vendorProfile.opensAt,
+              closesAt: d.closesAt ?? next.vendorProfile.closesAt,
+              deliveryRadiusKm: d.deliveryRadiusKm ?? next.vendorProfile.deliveryRadiusKm,
+            },
+          }
+        : {
+            ...next,
+            caretakerProfile: {
+              ...next.caretakerProfile,
+              fullName: p.displayName,
+              title: d.title ?? '',
+              councilReg: d.councilReg ?? '',
+              experienceYears: d.experienceYears ?? 0,
+              languages: d.languages ?? [],
+              skills: d.skills ?? next.caretakerProfile.skills,
+              bio: d.bio ?? next.caretakerProfile.bio,
+              area: p.area,
+              city: p.city,
+            },
+          };
+  }
+  if (p.status === 'approved' && s.session.kycStatus !== 'approved') {
+    next = reducer({ ...next, session: { ...next.session, kycStatus: 'pending' } }, { type: 'APPROVE_KYC', now });
+  }
+  return next;
+}
+
 export function reducer(s: PartnerState, a: Action): PartnerState {
   const role = s.session.role;
   switch (a.type) {
@@ -194,7 +292,10 @@ export function reducer(s: PartnerState, a: Action): PartnerState {
     case 'LOGIN_PHONE':
       return { ...s, session: { ...s.session, phone: a.phone } };
     case 'VERIFY_OTP':
-      return { ...s, session: { ...s.session, isLoggedIn: true } };
+      // The server decides the role (one account, one role).
+      return { ...s, session: { ...s.session, isLoggedIn: true, role: a.role } };
+    case 'SESSION_ENDED':
+      return { ...s, session: { ...s.session, isLoggedIn: false } };
     case 'SELECT_ROLE':
       return { ...s, session: { ...s.session, role: a.role } };
     case 'SAVE_VENDOR_PROFILE':
@@ -208,6 +309,8 @@ export function reducer(s: PartnerState, a: Action): PartnerState {
       );
       return { ...s, documents: { ...s.documents, [role]: docs } };
     }
+    case 'KYC_SYNC':
+      return kycFromServer(s, a.kyc, a.now);
     case 'SUBMIT_KYC':
       return { ...s, session: { ...s.session, kycStatus: 'pending' } };
     case 'APPROVE_KYC': {
@@ -487,15 +590,20 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    AsyncStorage.getItem(PARTNER_STORAGE_KEY)
-      .then((raw) => {
+    Promise.all([AsyncStorage.getItem(PARTNER_STORAGE_KEY), loadSession()])
+      .then(([raw, apiSession]) => {
         if (!raw) return;
         const saved = JSON.parse(raw) as Partial<PartnerState>;
-        dispatch({ type: 'HYDRATE', state: { ...initialState(Date.now()), ...saved } });
+        const merged = { ...initialState(Date.now()), ...saved };
+        // Signed in only while the server session exists.
+        dispatch({ type: 'HYDRATE', state: apiSession ? merged : { ...merged, session: { ...merged.session, isLoggedIn: false } } });
       })
       .catch(() => undefined)
       .finally(() => setHydrated(true));
   }, []);
+
+  // Session revoked on the server (blocked, signed out everywhere).
+  useEffect(() => setSessionExpiredHandler(() => dispatch({ type: 'SESSION_ENDED' })), []);
 
   // Save after hydration, batched so the 1-second tick does not write on every change.
   useEffect(() => {

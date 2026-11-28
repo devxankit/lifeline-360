@@ -1,0 +1,136 @@
+import { KycDocType, KycDocument, Partner, PrivateFile } from '../models/partners/index.js'
+import { ApiError } from '../utils/ApiError.js'
+
+const todayIso = () => new Date().toISOString().slice(0, 10)
+
+/** Which partner role this request acts as: the Driver app → driver; the Partner app → the person's vendor/caretaker role. */
+export function roleForRequest(req) {
+  if (req.clientApp === 'driver') {
+    if (!req.user.roles.includes('driver')) throw new ApiError(403, 'Sign in to the Driver app first', { code: 'NOT_A_PARTNER' })
+    return 'driver'
+  }
+  if (req.clientApp === 'partner') {
+    const role = req.user.roles.find((r) => r === 'vendor' || r === 'caretaker')
+    if (!role) throw new ApiError(403, 'Sign in to the Partner app first', { code: 'NOT_A_PARTNER' })
+    return role
+  }
+  throw new ApiError(403, 'Use the Driver or Partner app', { code: 'WRONG_APP' })
+}
+
+/** The person's profile for a role, created as a draft the first time. */
+export async function getOrCreatePartner(user, role) {
+  return Partner.findOneAndUpdate(
+    { user: user._id, role },
+    { $setOnInsert: { user: user._id, role, displayName: user.name || '', status: 'draft' } },
+    { upsert: true, returnDocument: 'after' }
+  )
+}
+
+/** A document is expired when its expiry date has passed (computed, so it never goes stale). */
+export const isExpired = (doc) => Boolean(doc?.expiryDate && doc.expiryDate < todayIso())
+
+/**
+ * Every active document type for the role, each with the partner's latest upload.
+ * `state` is what the apps show: missing | pending | approved | rejected | expired.
+ */
+export async function documentChecklist(partner) {
+  const [types, docs] = await Promise.all([
+    KycDocType.find({ role: partner.role, active: true }).sort({ sortOrder: 1, createdAt: 1 }).lean(),
+    KycDocument.find({ partner: partner._id }).lean(),
+  ])
+  const byType = new Map(docs.map((d) => [d.type, d]))
+  return types.map((t) => {
+    const doc = byType.get(t.code)
+    return {
+      type: t.code,
+      title: t.title,
+      description: t.description,
+      numberLabel: t.numberLabel,
+      needsExpiry: t.needsExpiry,
+      required: t.required,
+      state: !doc ? 'missing' : isExpired(doc) ? 'expired' : doc.status,
+      document: doc
+        ? {
+            id: doc._id,
+            number: doc.number,
+            expiryDate: doc.expiryDate,
+            fileId: doc.file,
+            status: doc.status,
+            rejectionReason: doc.rejectionReason,
+            uploadedAt: doc.updatedAt,
+            reviewedAt: doc.reviewedAt,
+          }
+        : null,
+    }
+  })
+}
+
+/** Why a partner can't be submitted / approved yet (empty list = ready). */
+export function blockers(partner, checklist, { forApproval = false } = {}) {
+  const out = []
+  if (!partner.profileCompleted) out.push('Complete your profile details')
+  if (partner.role === 'driver' && !partner.details?.vehicle?.plate) out.push('Add your ambulance details')
+  for (const item of checklist.filter((c) => c.required)) {
+    if (item.state === 'missing') out.push(`Upload: ${item.title}`)
+    else if (item.state === 'rejected') out.push(`Re-upload: ${item.title}`)
+    else if (item.state === 'expired') out.push(`Expired: ${item.title}`)
+    else if (forApproval && item.state !== 'approved') out.push(`Not yet approved: ${item.title}`)
+  }
+  return out
+}
+
+/** Partner as the apps see it (no encrypted bank number). */
+export function partnerOut(p) {
+  const obj = typeof p.toObject === 'function' ? p.toObject() : { ...p }
+  if (obj.bank) delete obj.bank.accountEnc
+  return {
+    id: obj._id,
+    role: obj.role,
+    status: obj.status,
+    displayName: obj.displayName,
+    city: obj.city,
+    area: obj.area,
+    details: obj.details,
+    profileCompleted: obj.profileCompleted,
+    bank: obj.bank,
+    submittedAt: obj.submittedAt,
+    reviewedAt: obj.reviewedAt,
+    rejectionReason: obj.rejectionReason,
+    approvedAt: obj.approvedAt,
+  }
+}
+
+/* ------------------------------------------------------------- files */
+
+const MAX_BYTES = 5 * 1024 * 1024
+
+/** Real type from the first bytes: PDF, PNG, JPEG or WebP. */
+function sniff(buf) {
+  if (buf.length > 4 && buf.toString('ascii', 0, 5) === '%PDF-') return 'application/pdf'
+  if (buf.length > 8 && buf[0] === 0x89 && buf.toString('ascii', 1, 4) === 'PNG') return 'image/png'
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
+  if (buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp'
+  return null
+}
+
+export async function storePrivateFile(file, ownerId, purpose = 'kyc') {
+  if (!file) throw ApiError.validation('Please correct the highlighted fields.', { file: 'Attach a photo or PDF of the document' })
+  if (file.size > MAX_BYTES) throw ApiError.validation('Please correct the highlighted fields.', { file: 'The file is larger than 5 MB' })
+  const contentType = sniff(file.buffer)
+  if (!contentType) throw ApiError.validation('Please correct the highlighted fields.', { file: 'Upload a JPG, PNG, WebP or PDF' })
+  return PrivateFile.create({ owner: ownerId, purpose, filename: String(file.originalname || 'document').slice(0, 200), contentType, size: file.size, data: file.buffer })
+}
+
+export async function sendPrivateFile(res, fileId, filter = {}) {
+  const file = await PrivateFile.findOne({ _id: fileId, ...filter }).select('+data')
+  if (!file) throw new ApiError(404, 'File not found')
+  res.set({
+    'Content-Type': file.contentType,
+    'Content-Length': file.data.length,
+    'Content-Disposition': `inline; filename="${file.filename.replace(/[^\w.-]/g, '_')}"`,
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+  })
+  res.end(file.data)
+}
