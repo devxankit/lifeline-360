@@ -113,6 +113,8 @@ export interface Prescription {
   clinic: string;
   date: string;
   lines: string[];
+  /** Photo uploaded by the customer (server orders); needs the sign-in token. */
+  imageUrl?: string;
 }
 
 export interface VendorOrder {
@@ -136,6 +138,9 @@ export interface VendorOrder {
   handoverOtp: string;
   completedAt?: number;
   rejectReason?: string;
+  /** Set by the server on delivery. */
+  serverCommission?: number;
+  serverCommissionPercent?: number;
 }
 
 /* --------------------------------------------------------- Caretaker */
@@ -196,6 +201,10 @@ export interface Booking {
   completionOtp: string;
   declineReason?: string;
   rating?: number;
+  /** Server bookings (Phase 8). */
+  ratingText?: string;
+  location?: { lat: number; lng: number };
+  paymentMethod?: 'cash' | 'online';
 }
 
 export type SlotKey = 'morning' | 'afternoon' | 'night';

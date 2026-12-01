@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Bell, ChevronDown, ChevronUp, CircleHelp, FileText, Globe, Info, Lock, LogOut, Mail, MapPin, MessageSquare, Pencil, Phone, Plus, ShieldCheck, Trash2, UserPlus, Users,
 } from 'lucide-react-native';
 import T from '../components/T';
+import { meApi, TICKET_STATUS, type Ticket } from '../api/me';
 import { AppBar, Avatar, BottomBar, Button, Chip, Field, IconButton, ListRow, RadioDot, Section, Toggle } from '../components/ui';
 import { DuoIcon } from '../components/brand';
 import { colors, radius, service } from '../theme';
@@ -352,7 +353,8 @@ export function HelpScreen({ navigation }: any) {
           ))}
         </Section>
         <Section title="Still need help?">
-          <Button title="Raise a complaint" variant="outline" onPress={() => navigation.navigate('Complaint')} />
+          <Button title="Raise a request" variant="outline" onPress={() => navigation.navigate('Complaint')} />
+          <Button title="My requests" variant="ghost" style={{ marginTop: 8 }} onPress={() => navigation.navigate('SupportTickets')} />
         </Section>
       </ScrollView>
     </View>
@@ -368,11 +370,31 @@ function ContactTile({ icon, label, onPress }: { icon: React.ReactNode; label: s
   );
 }
 
+const TOPIC_CATEGORY: Record<string, string> = { 'Booking issue': 'booking', 'Payment / refund': 'payment', 'Partner behaviour': 'safety', 'App problem': 'other', Other: 'other' };
+
 export function ComplaintScreen({ navigation }: any) {
-  const { bookings, notify } = useStore();
+  const { bookings } = useStore();
   const [topic, setTopic] = useState('Booking issue');
   const [booking, setBooking] = useState<string | null>(bookings[0]?.id ?? null);
   const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const submit = async () => {
+    const b = bookings.find((x) => x.id === booking);
+    setSending(true);
+    try {
+      const t = await meApi.createTicket({
+        category: TOPIC_CATEGORY[topic] ?? 'other',
+        subject: b ? `${topic} · ${b.title}`.slice(0, 120) : topic,
+        message: text.trim(),
+        booking: b ? { service: b.service, id: String(b.meta?.serverId ?? b.id), code: b.meta?.code ?? b.id } : undefined,
+      });
+      navigation.replace('SupportTicket', { id: t.id });
+    } catch (e) {
+      Alert.alert('Couldn’t send', (e as Error).message);
+    } finally {
+      setSending(false);
+    }
+  };
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <AppBar title="Raise a complaint" />
@@ -400,12 +422,8 @@ export function ComplaintScreen({ navigation }: any) {
         <Button
           title="Submit"
           style={{ flex: 1 }}
-          disabled={text.trim().length < 10}
-          onPress={() => {
-            const ticket = 'TK-' + String(Math.floor(10000 + Math.random() * 89999));
-            notify({ title: 'Complaint received', text: `Ticket ${ticket} · we’ll respond within 24 hours` });
-            Alert.alert('Complaint submitted', `Ticket ${ticket}. Our team will get back to you within 24 hours.`, [{ text: 'OK', onPress: () => navigation.goBack() }]);
-          }}
+          disabled={text.trim().length < 10 || sending}
+          onPress={submit}
         />
       </BottomBar>
     </KeyboardAvoidingView>
@@ -432,3 +450,102 @@ export function LegalScreen({ route }: any) {
   );
 }
 
+
+/* ------------------------------------------------------------ Support requests */
+
+export function SupportTicketsScreen({ navigation }: any) {
+  const [list, setList] = useState<Ticket[] | null>(null);
+  const load = React.useCallback(() => meApi.tickets().then(setList).catch(() => setList([])), []);
+  React.useEffect(() => {
+    const unsub = navigation.addListener('focus', load);
+    return unsub;
+  }, [navigation, load]);
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <AppBar title="My requests" />
+      {list == null ? (
+        <ActivityIndicator color={colors.teal} style={{ marginTop: 24 }} />
+      ) : list.length === 0 ? (
+        <View style={{ padding: 24, gap: 12, alignItems: 'center' }}>
+          <T size={14} color={colors.muted} center>No requests yet.</T>
+          <Button title="Raise a request" onPress={() => navigation.navigate('Complaint')} />
+        </View>
+      ) : (
+        <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
+          {list.map((t) => (
+            <Pressable key={t.id} onPress={() => navigation.navigate('SupportTicket', { id: t.id })} style={{ backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: t.unread ? colors.teal : colors.line, padding: 14, gap: 4 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+                <T w="bold" size={14} style={{ flex: 1 }} numberOfLines={1}>{t.unread ? '● ' : ''}{t.subject}</T>
+                <T size={11} color={colors.muted}>{t.code}</T>
+              </View>
+              <T size={12.5} color={colors.muted} numberOfLines={1}>{t.messages[t.messages.length - 1]?.text}</T>
+              <T w="semibold" size={12} color={t.status === 'waiting_customer' ? colors.teal : colors.ink2}>{TICKET_STATUS[t.status]}</T>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+export function SupportTicketScreen({ route }: any) {
+  const id: string = route.params.id;
+  const [t, setT] = useState<Ticket | null>(null);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = React.useCallback(() => meApi.ticket(id).then(setT).catch(() => undefined), [id]);
+  React.useEffect(() => {
+    load();
+    const timer = setInterval(load, 20000);
+    return () => clearInterval(timer);
+  }, [load]);
+  const send = async () => {
+    setBusy(true);
+    try {
+      setT(await meApi.reply(id, text.trim()));
+      setText('');
+    } catch (e) {
+      Alert.alert('Couldn’t send', (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!t) return <View style={{ flex: 1, backgroundColor: colors.bg }}><AppBar title="Request" /><ActivityIndicator color={colors.teal} style={{ marginTop: 24 }} /></View>;
+  const closed = t.status === 'closed';
+  return (
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <AppBar title={t.subject} subtitle={`${t.code} · ${TICKET_STATUS[t.status]}`} />
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
+        {t.messages.map((m, i) => {
+          const mine = m.from === 'customer';
+          return (
+            <View key={i} style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '82%', backgroundColor: mine ? colors.teal : colors.white, borderRadius: 14, borderWidth: mine ? 0 : 1, borderColor: colors.line, padding: 12, gap: 4 }}>
+              <T size={14} color={mine ? colors.white : colors.ink} lh={20}>{m.text}</T>
+              <T size={11} color={mine ? '#D6F1EC' : colors.muted}>{mine ? 'You' : m.name || 'Lifeline support'} · {new Date(m.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</T>
+            </View>
+          );
+        })}
+        {['resolved', 'closed'].includes(t.status) && !t.rating ? (
+          <View style={{ backgroundColor: colors.white, borderRadius: radius.lg, padding: 14, gap: 8, alignItems: 'center' }}>
+            <T w="semibold" size={13}>How did we do?</T>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <Pressable key={n} accessibilityLabel={`${n} stars`} onPress={() => meApi.rate(id, n).then(setT).catch(() => undefined)} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.tealTint, alignItems: 'center', justifyContent: 'center' }}>
+                  <T w="bold" size={14} color={colors.tealDeep}>{n}</T>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ) : null}
+      </ScrollView>
+      {closed ? (
+        <BottomBar><T size={13} color={colors.muted} style={{ flex: 1 }}>This request is closed. Raise a new one if you still need help.</T></BottomBar>
+      ) : (
+        <BottomBar>
+          <TextInput value={text} onChangeText={setText} placeholder="Write a reply" placeholderTextColor={colors.faint} multiline style={{ flex: 1, maxHeight: 100, borderRadius: radius.md, borderWidth: 1, borderColor: colors.lineStrong, backgroundColor: colors.white, paddingHorizontal: 12, paddingVertical: 8, fontFamily: 'PlusJakartaSans-Medium', fontSize: 14, color: colors.ink }} />
+          <Button title="Send" disabled={text.trim().length < 2 || busy} onPress={send} />
+        </BottomBar>
+      )}
+    </KeyboardAvoidingView>
+  );
+}

@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import * as driver from '../../controllers/driver/driver.controller.js'
+import { earnings } from '../../controllers/driver/earnings.controller.js'
 import { protect, requireRole } from '../../middleware/authMiddleware.js'
 import { validate } from '../../middleware/validate.js'
 import { advanceTripSchema, driverLocationSchema, driverStatusSchema, reasonSchema } from '../../validation/bookingSchemas.js'
@@ -15,5 +16,6 @@ router.post('/offers/:id/accept', driver.accept)
 router.post('/offers/:id/decline', validate(reasonSchema), driver.decline)
 router.post('/trips/:id/advance', validate(advanceTripSchema), driver.advance)
 router.get('/trips', driver.trips)
+router.get('/earnings', earnings)
 
 export default router

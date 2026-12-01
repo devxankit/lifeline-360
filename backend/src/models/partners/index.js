@@ -40,6 +40,12 @@ const partnerSchema = new Schema(
     reviewedBy: { type: Schema.Types.ObjectId, ref: 'AdminUser' },
     rejectionReason: { type: String, default: '' },
     approvedAt: Date,
+    /** Vendors: accepting orders right now (the app's Open/Closed switch). */
+    storeOpen: { type: Boolean, default: false },
+    /** Caretakers: taking new requests right now (the app's Available switch). */
+    available: { type: Boolean, default: false },
+    /** Caretakers: weekly slots ({ mon: ['morning', ...] }) and leave days (YYYY-MM-DD). */
+    availability: { schedule: { type: Schema.Types.Mixed, default: {} }, leaveDates: { type: [String], default: [] } },
   },
   { timestamps: true }
 )

@@ -25,6 +25,7 @@ export type AmbulanceBooking = {
   patient: { name?: string; condition?: string };
   driver: { name: string; plate?: string; vehicleModel?: string } | null;
   driverLocation: (LatLng & { at: string }) | null;
+  payment: { status: 'due' | 'paid'; method?: 'online' | 'cash'; amount?: number; discount?: number } | null;
   cancelReason?: string;
   createdAt: string;
 };

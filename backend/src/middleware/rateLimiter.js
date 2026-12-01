@@ -1,6 +1,9 @@
 import rateLimit from 'express-rate-limit'
 import { env } from '../config/env.js'
 
+/** The automated API tests (NODE_ENV=test, tests/run-api-tests.mjs) run hundreds of requests from one machine. */
+const testRun = process.env.NODE_ENV === 'test'
+
 /**
  * Per-IP submission limit for the form endpoints.
  *
@@ -8,6 +11,7 @@ import { env } from '../config/env.js'
  * a bot defeats by not sending the session cookie. This is keyed on IP instead.
  */
 export const formLimiter = rateLimit({
+  skip: () => testRun,
   windowMs: env.rateLimit.windowMs,
   limit: env.rateLimit.max,
   standardHeaders: 'draft-8',
@@ -27,8 +31,9 @@ export const formLimiter = rateLimit({
  */
 export const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
-  limit: 120,
-  skip: (req) => req.path.startsWith('/v1/admin/') && !req.path.startsWith('/v1/admin/auth/'),
+  // Per IP per minute. Raise with API_RATE_LIMIT_PER_MINUTE (the automated test run does).
+  limit: Number(process.env.API_RATE_LIMIT_PER_MINUTE) || 120,
+  skip: (req) => testRun || (req.path.startsWith('/v1/admin/') && !req.path.startsWith('/v1/admin/auth/')),
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   message: { success: false, message: 'Too many requests. Please slow down.' },
@@ -39,6 +44,7 @@ export const apiLimiter = rateLimit({
  * moderate because mobile carriers put many users behind one IP (CGNAT).
  */
 export const otpLimiter = rateLimit({
+  skip: () => testRun,
   windowMs: 15 * 60 * 1000,
   limit: 20,
   standardHeaders: 'draft-8',
@@ -48,6 +54,7 @@ export const otpLimiter = rateLimit({
 
 /** Admin sign-in, 2FA and password reset: per IP, on top of per-account lockout. */
 export const adminAuthLimiter = rateLimit({
+  skip: () => testRun,
   windowMs: 15 * 60 * 1000,
   limit: 20,
   standardHeaders: 'draft-8',
@@ -57,6 +64,7 @@ export const adminAuthLimiter = rateLimit({
 
 /** OTP checks: per IP. Brute force is stopped per code by OTP_MAX_ATTEMPTS. */
 export const otpVerifyLimiter = rateLimit({
+  skip: () => testRun,
   windowMs: 15 * 60 * 1000,
   limit: 40,
   standardHeaders: 'draft-8',

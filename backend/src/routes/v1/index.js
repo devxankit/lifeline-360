@@ -5,6 +5,7 @@ import publicRoutes from './public.routes.js'
 import partnerRoutes from './partner.routes.js'
 import appRoutes from './app.routes.js'
 import driverRoutes from './driver.routes.js'
+import meRoutes from './me.routes.js'
 
 /**
  * API v1, grouped by audience (see docs/BACKEND-MASTER-PLAN.md):
@@ -21,6 +22,7 @@ router.use('/public', publicRoutes)
 router.use('/partner', partnerRoutes)
 router.use('/app', appRoutes)
 router.use('/driver', driverRoutes)
+router.use('/me', meRoutes)
 router.use('/admin', adminRoutes)
 
 export default router

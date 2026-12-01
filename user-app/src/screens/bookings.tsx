@@ -15,8 +15,10 @@ const DONE = ['Completed', 'Delivered', 'Cancelled', 'Rejected', 'Report ready']
 export function openBooking(nav: any, b: Booking) {
   if (b.service === 'doctor') nav.navigate('AppointmentDetail', { id: b.id });
   else if (b.service === 'medicine') nav.navigate('OrderTracking', { id: b.id });
+  else if (b.service === 'nursing' && b.meta?.serverId) nav.navigate('NursingTracking', { id: b.id });
   else if (b.service === 'blood') nav.navigate('BloodStatus', { id: b.id });
   else if (b.service === 'ambulance') nav.navigate(b.status === 'Completed' || b.status === 'Cancelled' ? 'BookingDetail' : 'AmbulanceTracking', { id: b.id });
+  else if (b.service === 'lab' && b.meta?.serverId) nav.navigate('LabTracking', { id: b.id });
   else if (b.service === 'lab' && b.status === 'Report ready') nav.navigate('ReportView', { id: b.id });
   else if (b.service === 'membership') nav.navigate('Membership');
   else nav.navigate('BookingDetail', { id: b.id });

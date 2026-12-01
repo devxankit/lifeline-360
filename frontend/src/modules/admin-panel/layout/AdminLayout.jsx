@@ -4,7 +4,7 @@ import { ChevronDown, LogOut, Menu, UserRound, X } from 'lucide-react'
 import { LogoMark } from '@/components/brand/Logo'
 import { cn } from '@/lib/cn'
 import { useAdminAuth } from '../context/AuthContext'
-import { NAV_GROUPS } from '../navigation'
+import { NAV_GROUPS, homePath } from '../navigation'
 
 function Sidebar({ onNavigate }) {
   const { can } = useAdminAuth()
@@ -44,12 +44,13 @@ function Sidebar({ onNavigate }) {
 }
 
 function Brand() {
+  const { admin } = useAdminAuth()
   return (
-    <Link to="/admin/dashboard" className="flex items-center gap-2.5 px-5 py-4">
+    <Link to={homePath(admin)} className="flex items-center gap-2.5 px-5 py-4">
       <LogoMark className="h-8 w-8" />
       <span className="leading-tight">
         <span className="block font-display text-[0.9375rem] font-bold text-ink-900">Lifeline 360</span>
-        <span className="block text-xs text-ink-500">Master Admin</span>
+        <span className="block text-xs text-ink-500">{admin?.scope ? 'Partner panel' : 'Master Admin'}</span>
       </span>
     </Link>
   )

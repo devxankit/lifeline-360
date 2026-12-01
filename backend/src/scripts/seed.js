@@ -11,6 +11,7 @@ import { SERVICE_KEYS } from '../config/settingsRegistry.js'
 import { readFileSync } from 'node:fs'
 import { CATALOG } from '../config/catalogRegistry.js'
 import { KycDocType } from '../models/partners/index.js'
+import { CommissionRule } from '../models/finance/index.js'
 
 /** The website's original FAQs and legal pages (exported by frontend/scripts/exportContent.js). */
 const websiteContent = JSON.parse(readFileSync(new URL('./seed-data/website-content.json', import.meta.url), 'utf8'))
@@ -94,6 +95,20 @@ export async function seedDatabase() {
     const docs = JSON.parse(readFileSync(new URL('./seed-data/kyc-doc-types.json', import.meta.url), 'utf8'))
     await KycDocType.insertMany(docs)
     console.log(`✅ KYC document types loaded: ${docs.length}`)
+  }
+
+  // Phase 9: doctors saved before consulting hours existed get the defaults stored,
+  // so the admin form shows them (saving an empty "days" field would remove all slots).
+  const DoctorModel = CATALOG.doctors.Model
+  for (const [field, value] of Object.entries({ consultDays: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'], consultHours: '10:00-13:00, 17:00-20:00', slotMinutes: 15, offersVideo: true })) {
+    await DoctorModel.updateMany({ [field]: { $exists: false } }, { $set: { [field]: value } })
+  }
+  console.log('✓ Doctor consulting hours filled in where missing')
+
+  // Default platform commission per service (edit in Admin → Pricing & commission).
+  for (const [service, percent] of Object.entries({ ambulance: 20, medicine: 15, nursing: 15, lab: 20, doctor: 20 })) {
+    const r = await CommissionRule.updateOne({ service, partner: null }, { $setOnInsert: { service, partner: null, percent } }, { upsert: true })
+    if (r.upsertedCount) console.log(`✅ Commission rule: ${service} ${percent}%`)
   }
 
   if (!isProduction) {

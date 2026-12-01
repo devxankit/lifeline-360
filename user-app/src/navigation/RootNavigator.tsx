@@ -13,15 +13,15 @@ import { HomeScreen, NotificationsScreen, SearchScreen } from '../screens/home';
 import { CallScreen, CheckoutScreen, PaymentProcessingScreen, SuccessScreen } from '../screens/checkout';
 import { AppointmentDetailScreen, DoctorProfileScreen, FindDoctorScreen, VideoCallScreen } from '../screens/doctor';
 import { CartScreen, MedicineStoreScreen, OrderTrackingScreen, ProductDetailScreen, UploadPrescriptionScreen } from '../screens/medicine';
-import { NursingHomeScreen, NursingServiceScreen } from '../screens/nursing';
+import { NursingHomeScreen, NursingServiceScreen, NursingTrackingScreen } from '../screens/nursing';
 import { AmbulanceBookScreen, AmbulanceSearchingScreen, AmbulanceTrackingScreen, TripCompleteScreen } from '../screens/ambulance';
-import { LabHomeScreen, LabScheduleScreen, LabTestDetailScreen, ReportViewScreen } from '../screens/lab';
+import { LabHomeScreen, LabScheduleScreen, LabTestDetailScreen, LabTrackingScreen, ReportViewScreen } from '../screens/lab';
 import { BloodBanksScreen, BloodRaiseScreen, BloodRequestScreen, BloodStatusScreen } from '../screens/blood';
 import { MembershipPlansScreen, MembershipScreen } from '../screens/membership';
 import { BookingDetailScreen, BookingsScreen } from '../screens/bookings';
 import { HealthScreen } from '../screens/health';
 import {
-  AddressesScreen, AddressFormScreen, ComplaintScreen, EditProfileScreen, EmergencyContactsScreen, FamilyScreen, HelpScreen, LanguageScreen, LegalScreen,
+  AddressesScreen, AddressFormScreen, ComplaintScreen, SupportTicketScreen, SupportTicketsScreen, EditProfileScreen, EmergencyContactsScreen, FamilyScreen, HelpScreen, LanguageScreen, LegalScreen,
   MemberFormScreen, NotificationPrefsScreen, ProfileScreen,
 } from '../screens/profile';
 
@@ -108,6 +108,7 @@ export default function RootNavigator() {
 
         <Stack.Screen name="NursingHome" component={NursingHomeScreen} />
         <Stack.Screen name="NursingService" component={NursingServiceScreen} />
+        <Stack.Screen name="NursingTracking" component={NursingTrackingScreen} />
 
         <Stack.Screen name="AmbulanceBook" component={AmbulanceBookScreen} options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="AmbulanceSearching" component={AmbulanceSearchingScreen} options={{ animation: 'fade', gestureEnabled: false }} />
@@ -118,6 +119,7 @@ export default function RootNavigator() {
         <Stack.Screen name="LabTestDetail" component={LabTestDetailScreen} />
         <Stack.Screen name="LabSchedule" component={LabScheduleScreen} />
         <Stack.Screen name="ReportView" component={ReportViewScreen} />
+        <Stack.Screen name="LabTracking" component={LabTrackingScreen} />
 
         <Stack.Screen name="BloodRequest" component={BloodRequestScreen} />
         <Stack.Screen name="BloodBanks" component={BloodBanksScreen} />
@@ -141,6 +143,8 @@ export default function RootNavigator() {
         <Stack.Screen name="NotificationPrefs" component={NotificationPrefsScreen} />
         <Stack.Screen name="Language" component={LanguageScreen} />
         <Stack.Screen name="Help" component={HelpScreen} />
+        <Stack.Screen name="SupportTickets" component={SupportTicketsScreen} />
+        <Stack.Screen name="SupportTicket" component={SupportTicketScreen} />
         <Stack.Screen name="Complaint" component={ComplaintScreen} />
         <Stack.Screen name="Legal" component={LegalScreen} />
       </Stack.Navigator>

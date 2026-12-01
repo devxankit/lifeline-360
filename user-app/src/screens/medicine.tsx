@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { Camera, FileText, Image as ImageIcon, Minus, Phone, Plus, Search, ShoppingCart, Trash2, Upload } from 'lucide-react-native';
 import T from '../components/T';
 import { AppBar, Avatar, BottomBar, Button, EmptyState, IconButton, InfoRow, Section, StatusBadge, Timeline } from '../components/ui';
@@ -9,6 +9,12 @@ import { colors, radius } from '../theme';
 import { medCategories, medicines, medTint } from '../data/catalog';
 import { useStore } from '../store/AppStore';
 import { rupees } from '../utils/format';
+import { RadioDot } from '../components/ui';
+import { MEDICINE_STEP, clearPrescription, currentPrescription, medicineApi, pickPrescriptionPhoto, type MedicineOrder } from '../api/medicine';
+import { currentLocation } from '../api/ambulance';
+import { payForBooking } from '../api/payments';
+import { ApiError } from '../api/client';
+import { useCatalogVersion } from '../api/catalog';
 
 function useCart() {
   const { medCart } = useStore();
@@ -61,13 +67,14 @@ function CartButton({ navigation }: any) {
 /* ----------------------------------------------------------------- Store */
 
 export function MedicineStoreScreen({ navigation }: any) {
+  const catalogVersion = useCatalogVersion();
   const [cat, setCat] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const { count, total } = useCart();
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
     return medicines.filter((m) => (!cat || m.category === cat) && (!s || m.name.toLowerCase().includes(s)));
-  }, [cat, q]);
+  }, [cat, q, catalogVersion]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -142,6 +149,7 @@ function CatChip({ label, active, onPress }: { label: string; active: boolean; o
 /* ---------------------------------------------------------- Product page */
 
 export function ProductDetailScreen({ navigation, route }: any) {
+  const catalogVersion = useCatalogVersion();
   const m = medicines.find((x) => x.id === route.params.id)!;
   const { count } = useCart();
   const off = Math.round(((m.mrp - m.price) / m.mrp) * 100);
@@ -192,8 +200,12 @@ export function ProductDetailScreen({ navigation, route }: any) {
 
 export function CartScreen({ navigation }: any) {
   const { items, count, total, mrp, needsRx } = useCart();
-  const { rxUploaded, setCartQty, addresses, addressId } = useStore();
-  const delivery = total >= 499 || total === 0 ? 0 : 40;
+  const { rxUploaded: rxFlag, setCartQty, addresses, addressId, addBooking, clearMedCart, notify } = useStore();
+  const rxUploaded = rxFlag && Boolean(currentPrescription());
+  const [pay, setPay] = useState<'cod' | 'online'>('cod');
+  const [placing, setPlacing] = useState(false);
+  // Shown as an estimate; the server sets the final delivery fee (Admin → Settings → Medicine).
+  const delivery = total >= 499 || total === 0 ? 0 : 30;
   const addr = addresses.find((a) => a.id === addressId);
 
   if (!count)
@@ -204,27 +216,41 @@ export function CartScreen({ navigation }: any) {
       </View>
     );
 
-  const checkout = () => {
-    const lines = [
-      { label: `Item total (${count} items)`, amount: mrp },
-      { label: 'Discount', amount: -(mrp - total) },
-      { label: 'Delivery fee', amount: delivery },
-    ];
-    navigation.navigate('Checkout', {
-      idPrefix: 'M',
-      allowCash: true,
-      draft: {
+  const checkout = async () => {
+    if (!addr) {
+      Alert.alert('Add an address', 'Choose where the medicines should be delivered.');
+      return;
+    }
+    setPlacing(true);
+    try {
+      const location = await currentLocation();
+      const o = await medicineApi.create({
+        items: items.map((x) => ({ medicine: x.m.id, qty: x.qty })),
+        address: { label: addr.label, line: addr.line, area: addr.area, city: addr.city, pincode: addr.pincode, location: location ?? undefined },
+        paymentMethod: pay,
+        prescriptionFileId: needsRx ? currentPrescription()?.fileId : undefined,
+      });
+      addBooking({
+        id: o.id,
         service: 'medicine',
         title: `Medicine order · ${count} item${count > 1 ? 's' : ''}`,
-        subtitle: 'Sri Sai Medicals',
-        when: 'Arriving in about 2 hours',
+        subtitle: o.code,
+        when: 'Finding the nearest pharmacy',
         status: 'Confirmed',
-        amount: total + delivery,
-        meta: { items: items.map((x) => [x.m.id, x.qty]), step: 0, address: addr ? `${addr.line}, ${addr.area}` : '', rx: needsRx },
-      },
-      lines,
-      total: total + delivery,
-    });
+        amount: o.totals.total,
+        createdAt: Date.now(),
+        meta: { serverId: o.id, code: o.code, method: pay === 'cod' ? 'cash' : 'online', address: `${addr.line}, ${addr.area}` },
+      });
+      clearMedCart();
+      clearPrescription();
+      notify({ title: 'Order placed', text: `${o.code} · we’re finding the nearest pharmacy`, service: 'medicine' });
+      navigation.reset({ index: 1, routes: [{ name: 'Main' }, { name: 'OrderTracking', params: { id: o.id } }] });
+    } catch (e) {
+      const fe = e instanceof ApiError ? (e as any).fieldErrors : null;
+      Alert.alert('Couldn’t place the order', (fe && (fe.prescriptionFileId || fe.items || Object.values(fe)[0])) || (e as Error).message);
+    } finally {
+      setPlacing(false);
+    }
   };
 
   return (
@@ -267,6 +293,17 @@ export function CartScreen({ navigation }: any) {
         <Section title="Deliver to">
           <AddressSummary />
         </Section>
+        <Section title="Payment">
+          {([['cod', 'Cash on delivery', 'Pay the delivery person in cash or UPI'], ['online', 'Pay online after delivery', 'UPI, card or net banking in the app']] as const).map(([id, label, note]) => (
+            <Pressable key={id} onPress={() => setPay(id)} accessibilityRole="radio" accessibilityState={{ checked: pay === id }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}>
+              <View style={{ flex: 1 }}>
+                <T w="semibold" size={14}>{label}</T>
+                <T size={12} color={colors.muted}>{note}</T>
+              </View>
+              <RadioDot on={pay === id} />
+            </Pressable>
+          ))}
+        </Section>
         <Section title="Bill summary">
           <InfoRow label="Item total (MRP)" value={rupees(mrp)} />
           <InfoRow label="Discount" value={'− ' + rupees(mrp - total)} />
@@ -274,6 +311,7 @@ export function CartScreen({ navigation }: any) {
           <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 8 }} />
           <InfoRow label="To pay" value={rupees(total + delivery)} bold />
           {delivery ? <T size={12} color={colors.green} style={{ marginTop: 6 }}>Add {rupees(499 - total)} more for free delivery</T> : null}
+          <T size={12} color={colors.muted} style={{ marginTop: 6 }}>The pharmacy may adjust prices or suggest substitutes. You approve any change before it’s packed.</T>
         </Section>
       </ScrollView>
       <BottomBar>
@@ -281,7 +319,7 @@ export function CartScreen({ navigation }: any) {
           <T size={12} color={colors.muted}>To pay</T>
           <T w="extrabold" size={18}>{rupees(total + delivery)}</T>
         </View>
-        <Button title={needsRx && !rxUploaded ? 'Upload prescription' : 'Proceed to pay'} style={{ flex: 1 }} onPress={needsRx && !rxUploaded ? () => navigation.navigate('UploadPrescription') : checkout} />
+        <Button title={needsRx && !rxUploaded ? 'Upload prescription' : placing ? 'Placing order…' : 'Place order'} disabled={placing} style={{ flex: 1 }} onPress={needsRx && !rxUploaded ? () => navigation.navigate('UploadPrescription') : checkout} />
       </BottomBar>
     </View>
   );
@@ -290,16 +328,21 @@ export function CartScreen({ navigation }: any) {
 /* --------------------------------------------------- Upload prescription */
 
 export function UploadPrescriptionScreen({ navigation }: any) {
-  const { setRxUploaded, rxUploaded } = useStore();
-  const [file, setFile] = useState<string | null>(rxUploaded ? 'prescription_photo.jpg' : null);
+  const { setRxUploaded } = useStore();
+  const [file, setFile] = useState<string | null>(currentPrescription()?.name ?? null);
   const [busy, setBusy] = useState(false);
-  const pick = (src: string) => {
+  const pick = async (src: 'camera' | 'gallery') => {
+    const photo = await pickPrescriptionPhoto(src);
+    if (!photo) return;
     setBusy(true);
-    // Camera and gallery access are added with the native picker; the demo attaches a sample file.
-    setTimeout(() => {
-      setFile(src === 'camera' ? 'camera_capture.jpg' : 'prescription_photo.jpg');
+    try {
+      await medicineApi.uploadPrescription(photo);
+      setFile(photo.name);
+    } catch (e) {
+      Alert.alert('Upload failed', (e as Error).message);
+    } finally {
       setBusy(false);
-    }, 700);
+    }
   };
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -317,17 +360,17 @@ export function UploadPrescriptionScreen({ navigation }: any) {
               <T w="semibold" size={13}>From gallery</T>
             </Pressable>
           </View>
-          {busy ? <T size={13} color={colors.muted} style={{ marginTop: 14 }}>Attaching…</T> : null}
+          {busy ? <T size={13} color={colors.muted} style={{ marginTop: 14 }}>Uploading securely…</T> : null}
           {file && !busy ? (
             <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: radius.md, backgroundColor: colors.greenSoft }}>
               <FileText size={20} color={colors.green} />
               <T w="semibold" size={13} style={{ flex: 1 }}>{file}</T>
-              <Pressable onPress={() => setFile(null)}><T w="bold" size={13} color={colors.redText}>Remove</T></Pressable>
+              <Pressable onPress={() => { clearPrescription(); setRxUploaded(false); setFile(null); }}><T w="bold" size={13} color={colors.redText}>Remove</T></Pressable>
             </View>
           ) : null}
         </Section>
         <Section title="What happens next">
-          <Timeline current={-1} steps={[{ title: 'Pharmacist reviews your prescription', note: 'Usually within 15 minutes' }, { title: 'Medicines are added to your cart', note: 'You confirm before paying' }, { title: 'Packed and delivered', note: 'Live tracking in the app' }]} />
+          <Timeline current={-1} steps={[{ title: 'Place your order', note: 'Add the medicines from the prescription to your cart' }, { title: 'Pharmacist checks your prescription', note: 'You approve any change before packing' }, { title: 'Packed and delivered', note: 'Live tracking in the app' }]} />
         </Section>
       </ScrollView>
       <BottomBar>
@@ -347,7 +390,167 @@ const ORDER_STEPS = [
   { title: 'Delivered', status: 'Delivered', note: 'Hand-delivered at your door' },
 ];
 
-export function OrderTrackingScreen({ navigation, route }: any) {
+export function OrderTrackingScreen(props: any) {
+  const { bookings } = useStore();
+  const b = bookings.find((x) => x.id === props.route.params.id);
+  return b?.meta.serverId || !b ? <LiveOrderTracking {...props} /> : <DemoOrderTracking {...props} />;
+}
+
+const LIVE_STEPS = [
+  { title: 'Order placed', note: 'Sent to the nearest pharmacy' },
+  { title: 'Pharmacy accepted', note: 'Prices and stock checked' },
+  { title: 'Pharmacist verified · packing', note: 'Prescription checked if needed' },
+  { title: 'Out for delivery', note: 'Give the delivery code at your door' },
+  { title: 'Delivered', note: 'Thanks for ordering with Lifeline 360' },
+];
+
+function LiveOrderTracking({ navigation, route }: any) {
+  const { updateBooking, notify } = useStore();
+  const id: string = route.params.id;
+  const [o, setO] = useState<MedicineOrder | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const apply = useCallback(
+    (next: MedicineOrder) => {
+      setO((prev) => {
+        if (prev && prev.status !== next.status && ['quote_sent', 'ready', 'delivered', 'no_vendor'].includes(next.status)) {
+          notify({ title: MEDICINE_STEP[next.status].title, text: `Order ${next.code}`, service: 'medicine' });
+        }
+        return next;
+      });
+      updateBooking(next.id, { status: MEDICINE_STEP[next.status].badge, amount: next.totals.total, subtitle: next.vendor?.name ? `${next.code} · ${next.vendor.name}` : next.code, when: MEDICINE_STEP[next.status].title });
+    },
+    [notify, updateBooking],
+  );
+  const load = useCallback(() => medicineApi.get(id).then(apply).then(() => setError('')).catch((e) => setError(e.message)), [id, apply]);
+
+  // Status every 5 s while the order is open (push notifications come later).
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const act = async (fn: () => Promise<MedicineOrder | boolean>) => {
+    setBusy(true);
+    try {
+      const r = await fn();
+      if (typeof r === 'object') apply(r);
+      else await load();
+    } catch (e) {
+      Alert.alert('Something went wrong', (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!o) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <AppBar title="Track order" />
+        <View style={{ padding: 24, alignItems: 'center', gap: 12 }}>{error ? <T color={colors.redText}>{error}</T> : <ActivityIndicator color={colors.teal} />}</View>
+      </View>
+    );
+  }
+  const step = MEDICINE_STEP[o.status];
+  const stopped = o.status === 'cancelled' || o.status === 'no_vendor';
+  const canCancel = ['searching', 'new', 'quote_sent', 'no_vendor'].includes(o.status);
+  const payDue = o.status === 'delivered' && o.paymentMethod === 'online' && o.payment?.status !== 'paid';
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <AppBar title="Track order" subtitle={o.code} />
+      <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 16 }}>
+        <Section>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <View style={{ flex: 1 }}>
+              <T w="extrabold" size={20}>{step.title}</T>
+              <T size={13} color={colors.ink2} style={{ marginTop: 4 }}>
+                {o.status === 'no_vendor' ? 'No nearby pharmacy has these medicines right now.' : o.status === 'cancelled' ? o.cancelReason || 'This order was cancelled.' : o.vendor?.name ? `${o.vendor.name}${o.vendor.area ? `, ${o.vendor.area}` : ''}` : 'Matching you with the nearest pharmacy'}
+              </T>
+            </View>
+            <StatusBadge status={step.badge} />
+          </View>
+          {!stopped ? (
+            <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.line, marginTop: 14 }}>
+              <View style={{ width: `${(step.step / 4) * 100}%`, height: 6, borderRadius: 3, backgroundColor: colors.green }} />
+            </View>
+          ) : null}
+        </Section>
+
+        {o.status === 'quote_sent' ? (
+          <Section title="The pharmacy changed your order">
+            <T size={13} color={colors.ink2} lh={19}>Check the items below. Approve to start packing, or decline to cancel the order.</T>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+              <Button title="Decline" variant="ghost" disabled={busy} style={{ flex: 1 }} onPress={() => act(() => medicineApi.respondToQuote(o.id, false))} />
+              <Button title={`Approve ${rupees(o.totals.total)}`} disabled={busy} style={{ flex: 1.4 }} onPress={() => act(() => medicineApi.respondToQuote(o.id, true))} />
+            </View>
+          </Section>
+        ) : null}
+
+        {o.deliveryOtp ? (
+          <Section title="Delivery code">
+            <T w="extrabold" size={32} center style={{ letterSpacing: 10 }}>{o.deliveryOtp}</T>
+            <T size={12.5} color={colors.muted} center style={{ marginTop: 4 }}>Share this code only when the medicines reach you.</T>
+          </Section>
+        ) : null}
+
+        {payDue ? (
+          <Section title="Payment">
+            <Button
+              title={`Pay ${rupees(o.totals.total)}`}
+              disabled={busy}
+              onPress={() => act(() => payForBooking('medicine', o.id))}
+            />
+          </Section>
+        ) : null}
+
+        {!stopped ? (
+          <Section title="Order status">
+            <Timeline steps={LIVE_STEPS} current={o.status === 'delivered' ? 5 : step.step} />
+          </Section>
+        ) : null}
+
+        <Section title="Items">
+          {o.items.map((i) => (
+            <View key={i.medicine} style={{ paddingVertical: 4 }}>
+              <InfoRow label={`${i.qty} × ${i.name}`} value={i.unavailable ? 'Not available' : rupees(i.price * i.qty)} />
+              {i.unavailable && i.substitute ? <T size={12} color={colors.amberText}>Pharmacy suggests {i.substitute}</T> : null}
+            </View>
+          ))}
+          <InfoRow label="Delivery fee" value={o.totals.deliveryFee ? rupees(o.totals.deliveryFee) : 'Free'} />
+          <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 8 }} />
+          <InfoRow label={o.payment?.status === 'paid' ? 'Paid' : o.paymentMethod === 'cod' ? 'Pay on delivery' : 'To pay after delivery'} value={rupees(o.totals.total)} bold />
+        </Section>
+
+        {o.status === 'no_vendor' ? (
+          <Section>
+            <Button title="Try again" disabled={busy} onPress={() => act(() => medicineApi.retry(o.id))} />
+          </Section>
+        ) : null}
+        {canCancel ? (
+          <Section>
+            <Button
+              title="Cancel order"
+              variant="ghost"
+              disabled={busy}
+              onPress={() =>
+                Alert.alert('Cancel order?', 'You can cancel until the pharmacy starts packing.', [
+                  { text: 'Keep order', style: 'cancel' },
+                  { text: 'Cancel order', style: 'destructive', onPress: () => act(() => medicineApi.cancel(o.id, 'Cancelled by customer')) },
+                ])
+              }
+            />
+          </Section>
+        ) : null}
+      </ScrollView>
+    </View>
+  );
+}
+
+/** Bookings made before Phase 7 (demo data on this phone). */
+function DemoOrderTracking({ navigation, route }: any) {
   const { bookings, updateBooking, notify } = useStore();
   const b = bookings.find((x) => x.id === route.params.id);
   const step: number = b?.meta.step ?? 0;

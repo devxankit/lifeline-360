@@ -119,6 +119,89 @@ panel connects with its cookie. Events: `offer:new`, `offer:expired`, `offer:wit
 Timers run in-process (one server); `recoverDispatch()` re-arms them on start. Customer and driver phone numbers
 are not shared with each other (masked calling comes with the provider).
 
+## Payments, commission & payouts (Phase 6)
+
+`PAYMENT_PROVIDER=mock|razorpay` (+ `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`). Mock is for
+development only and is refused when `NODE_ENV=production`.
+
+Customer (`/api/v1/app/payments`): `POST /quote { service, bookingId, couponCode? }`, `POST /start` (creates the gateway
+order), `POST /:id/confirm { providerPaymentId, signature }` (Razorpay: HMAC of `order_id|payment_id`), `GET /`.
+Webhook: `POST /api/v1/public/webhooks/razorpay` (events `payment.captured`, `order.paid`, `payment.failed`).
+Partners: `GET /api/v1/driver/earnings` or `/api/v1/partner/earnings`.
+
+Admin: `/commission-rules`, `/payments` (+ `/:id/refund`), `/balances` (+ `/:userId`, `/:userId/adjust`),
+`/payouts` (+ `/:id/paid { reference }`, `/:id/cancel`), `/coupons` (+ `/:id/redemptions`).
+
+Ledger (`LedgerEntry`): `earning` (+ partner share), `cash_collected` (− cash the customer paid them), `payout`
+(− money sent), `adjustment` (±, with a note). Balance = sum. Commission: the partner's own rule, else the service
+default, else 20%. Amounts are whole rupees (₹).
+
+## Medicine orders (Phase 7)
+
+Customer (`/api/v1/app/medicine`): `POST /prescriptions` (multipart `file`) → `{ fileId }`, `POST /cart` (price preview),
+`POST /orders { items:[{medicine,qty}], address, paymentMethod: cod|online, prescriptionFileId? }`, `GET /orders`,
+`GET /orders/:id` (includes `deliveryOtp` while packing/ready), `POST /orders/:id/quote { accept }`, `/cancel`, `/retry`.
+
+Pharmacy (`/api/v1/partner/vendor`): `GET|POST /store { open }`, `GET /catalogue`, `PUT /catalogue/:code { price ≤ MRP,
+stock, lowStockAt, inStock }`, `GET /orders`, `POST /orders/:id/accept { items? }` (edits: `unavailable`, `substitute`,
+`price`, `qty`, or a new catalogue `medicine`), `/quote` (changes while packing), `/reject { reason }`, `/ready`,
+`/delivered { otp, cashCollected? }`, `GET /orders/:id/prescription`.
+
+Admin: `/bookings/medicine` (+ `/:id`, `/:id/cancel { reason }`, `/:id/retry`); prescriptions open via `/files/:id`
+for staff with `bookings.view`.
+
+Statuses: `searching → new (offered) → quote_sent ⇄ packing → ready → delivered`, plus `cancelled`, `no_vendor`.
+
+## Nursing bookings (Phase 8)
+
+Customer (`/api/v1/app/nursing`): `GET /caretakers?service=`, `POST /bookings { service, package, startAt, caretakerId?,
+patient, notes?, address, paymentMethod: online|cash }`, `GET /bookings`, `GET /bookings/:id` (includes
+`completionOtp` once confirmed), `/cancel`, `/retry`, `/rate { stars, text? }`.
+
+Caretaker (`/api/v1/partner/caretaker`): `GET /state`, `POST /available { available }`, `PUT /availability { schedule?,
+leaveDates?, services? }`, `GET /bookings`, `POST /bookings/:id/accept|decline|travel`, `/check-in { location? }`,
+`/shift { taskId?, done?, notes? }`, `/complete { otp, cashCollected? }`.
+
+Admin: `/bookings/nursing` (+ `/:id`, `/:id/cancel`, `/:id/retry`, `/:id/review { hidden, reason? }`; `?status=reviews`).
+
+Statuses: `searching → requested → accepted → on_the_way → in_progress → completed`, plus `cancelled`, `no_caretaker`.
+
+## Lab, doctor, blood, membership (Phase 9)
+
+Customer (`/api/v1/app`): `GET /lab/slots?date=`, `POST /lab/price { items }`, `POST /lab/bookings`, `GET /lab/bookings[/:id]`,
+`/lab/bookings/:id/cancel`, `GET /lab/bookings/:id/report-link` (10-minute signed link served at `/api/v1/public/files/:token`);
+`GET /doctors/:code/slots?date=`, `POST /doctor/appointments { doctor, mode, date, time, patient, paymentMethod }`,
+`GET /doctor/appointments[/:id]`, `/cancel`; `POST /blood/requests`, `GET /blood/requests[/:id]`, `/collected`, `/cancel`;
+`GET /membership`, `POST /membership { plan, members, autoRenew }` (then pay with service `membership`), `PATCH /membership/auto-renew`.
+Payments: services `lab`, `doctor`, `membership` (plus `ambulance`, `medicine`, `nursing`).
+
+Admin: `/bookings/lab` (+ `/:id/assign { name, phone }`, `/collected`, `/processing`, `/report` multipart, `/cash`, `/cancel`),
+`/bookings/doctor` (+ `/:id/close { outcome: completed|no_show, notes }`, `/cash`, `/cancel`), `/bookings/blood`
+(+ `/:id/respond { decision, note, reserveHours }`, `/collected`, `/cancel`), `/memberships?status&expiring=days` (+ `/:id/cancel`).
+
+## Notifications, support, reports, partner panels (Phase 10)
+
+Everyone signed in (`/api/v1/me`): `GET /notifications`, `POST /notifications/read { ids? }`, `POST /devices { fcmToken, platform }`,
+`POST /support/tickets { category, subject, message, booking? }`, `GET /support/tickets[/:id]`, `/reply`, `/rate`.
+Push: `PUSH_PROVIDER=none|fcm` with `FCM_PROJECT_ID`, `FCM_CLIENT_EMAIL`, `FCM_PRIVATE_KEY`. Message texts: `config/notificationTemplates.js`
+(admin edits override them).
+
+Admin: `/notification-templates[/:key]`, `/campaigns` (+ `/preview`), `/support/tickets[/:id]` (+ `/reply`, PATCH),
+`/reports/summary?from&to`, `/reports/export/:dataset?from&to` (CSV), `/bookings/lab/:id/send-to-lab`.
+Partner panels (staff with a `scope`): `/panel/blood/requests…`, `/panel/blood/stock`, `/panel/lab/bookings…`.
+
+## Tests (Phase 11)
+
+```bash
+npm test                                                      # unit tests, no database
+TEST_MONGODB_URI=mongodb://127.0.0.1:27017 npm run test:api   # all 9 end-to-end suites, Phases 1–10 (~3 min)
+TEST_MONGODB_URI=mongodb://127.0.0.1:27017 npm run test:api -- p7 p8   # just some suites
+```
+
+The API run seeds a new database `ll_test_<timestamp>` on that **local** MongoDB (remote addresses are refused, so your
+`.env` database is never touched), starts the API with `NODE_ENV=test` (rate limits off), and runs `tests/api/*.test.mjs`.
+Old test databases can be deleted with `mongosh`.
+
 ## OTP & SMS
 
 `SMS_PROVIDER=console` prints codes to the server log. `OTP_DEV_CODE` sets a fixed code for local testing; in

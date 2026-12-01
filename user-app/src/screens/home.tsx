@@ -3,6 +3,7 @@ import { Dimensions, FlatList, Image, ImageSourcePropType, Pressable, ScrollView
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowRight, Bell, Calendar, ChevronDown, ChevronRight, MapPin, Mic, Search, X } from 'lucide-react-native';
 import T from '../components/T';
+import { meApi } from '../api/me';
 import { AppBar, Avatar, EmptyState, ServiceBadge } from '../components/ui';
 import { DuoIcon, Fade, LifelineMark, ProductThumb } from '../components/brand';
 import { colors, radius, service, shadow } from '../theme';
@@ -10,16 +11,21 @@ import { doctors, images, labItems, medicines, medTint } from '../data/catalog';
 import { serviceOn } from '../api/catalog';
 import { useStore } from '../store/AppStore';
 import { firstName, greeting, rupees, timeAgo } from '../utils/format';
+import { useCatalogVersion } from '../api/catalog';
 
 const { width: W } = Dimensions.get('window');
 
 /* ------------------------------------------------------------------ Home */
 
 export function HomeScreen({ navigation }: any) {
+  const catalogVersion = useCatalogVersion();
   const insets = useSafeAreaInsets();
   const { user, addresses, addressId, bookings, notices } = useStore();
   const address = addresses.find((a) => a.id === addressId) ?? addresses[0];
   const unread = notices.filter((n) => !n.read).length;
+  // Refresh the inbox (and its unread dot) whenever Home is shown.
+  const syncInbox = useInboxSync();
+  React.useEffect(() => navigation.addListener('focus', syncInbox), [navigation, syncInbox]);
   const upcoming = bookings.find((b) => b.service === 'doctor' && b.status === 'Confirmed');
   const upcomingDoc = upcoming ? doctors.find((d) => d.id === upcoming.meta.doctorId) : undefined;
   const activeOrder = bookings.find((b) => b.service === 'medicine' && !['Delivered', 'Cancelled'].includes(b.status));
@@ -321,12 +327,41 @@ function QuickTile({ label, icon, emergency, onPress }: { label: string; icon: '
 
 /* --------------------------------------------------------- Notifications */
 
-export function NotificationsScreen() {
+const SERVICE_KEYS = ['doctor', 'medicine', 'nursing', 'lab', 'ambulance', 'blood', 'membership'];
+const OPEN_ROUTE: Record<string, string> = { medicine: 'OrderTracking', nursing: 'NursingTracking', lab: 'LabTracking', doctor: 'AppointmentDetail', blood: 'BloodStatus', ambulance: 'AmbulanceTracking', support: 'SupportTicket' };
+
+/** Server inbox → the phone's list (the badge on Home reads it). */
+export function useInboxSync() {
+  const { setNotices } = useStore();
+  return React.useCallback(
+    () =>
+      meApi
+        .notifications()
+        .then((r) =>
+          setNotices(
+            r.data.map((n) => ({ id: n.id, title: n.title, text: n.body, at: Date.parse(n.createdAt), read: n.read, service: SERVICE_KEYS.includes(n.service) ? (n.service as any) : undefined, ref: n.ref })),
+          ),
+        )
+        .catch(() => undefined),
+    [setNotices],
+  );
+}
+
+export function NotificationsScreen({ navigation }: any) {
   const { notices, markNoticesRead } = useStore();
+  const sync = useInboxSync();
   React.useEffect(() => {
-    const t = setTimeout(markNoticesRead, 1200);
+    sync().then(() => {
+      // Seen: mark read on the server, then locally after a moment so the dots are visible first.
+      meApi.markRead().catch(() => undefined);
+    });
+    const t = setTimeout(markNoticesRead, 1500);
     return () => clearTimeout(t);
-  }, [markNoticesRead]);
+  }, [markNoticesRead, sync]);
+  const open = (n: (typeof notices)[number]) => {
+    const route = n.ref && OPEN_ROUTE[n.ref.type];
+    if (route && n.ref) navigation.navigate(route, { id: n.ref.id });
+  };
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Notifications" />
@@ -335,7 +370,7 @@ export function NotificationsScreen() {
       ) : (
         <ScrollView contentContainerStyle={{ paddingVertical: 8 }}>
           {notices.map((n) => (
-            <View key={n.id} style={{ flexDirection: 'row', gap: 12, padding: 16, backgroundColor: n.read ? colors.white : '#F1FAF8', borderBottomWidth: 1, borderBottomColor: colors.line }}>
+            <Pressable key={n.id} onPress={() => open(n)} disabled={!n.ref} style={{ flexDirection: 'row', gap: 12, padding: 16, backgroundColor: n.read ? colors.white : '#F1FAF8', borderBottomWidth: 1, borderBottomColor: colors.line }}>
               <View style={{ width: 8, height: 8, borderRadius: 4, marginTop: 6, backgroundColor: n.read ? 'transparent' : colors.teal }} />
               <View style={{ flex: 1, gap: 3 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
@@ -351,7 +386,7 @@ export function NotificationsScreen() {
                 </T>
                 {n.service ? <View style={{ marginTop: 4 }}><ServiceBadge kind={n.service} /></View> : null}
               </View>
-            </View>
+            </Pressable>
           ))}
         </ScrollView>
       )}
@@ -362,6 +397,7 @@ export function NotificationsScreen() {
 /* ---------------------------------------------------------------- Search */
 
 export function SearchScreen({ navigation }: any) {
+  const catalogVersion = useCatalogVersion();
   const insets = useSafeAreaInsets();
   const [q, setQ] = useState('');
   const results = useMemo(() => {
@@ -372,7 +408,7 @@ export function SearchScreen({ navigation }: any) {
       meds: medicines.filter((m) => (m.name + m.maker).toLowerCase().includes(s)),
       labs: labItems.filter((l) => l.name.toLowerCase().includes(s)),
     };
-  }, [q]);
+  }, [q, catalogVersion]);
   const total = results ? results.doctors.length + results.meds.length + results.labs.length : 0;
   const suggestions = ['Cardiologist', 'Dolo 650', 'Full body checkup', 'Thyroid', 'Pediatrician', 'Vitamin D'];
 

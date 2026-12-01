@@ -6,7 +6,10 @@ import User from '../models/auth/User.js'
 import { getSetting } from './settings.service.js'
 import { distanceKm, etaMinutes, isPoint } from './geo.js'
 import { emitToBooking, emitToOps, emitToUser } from '../sockets/index.js'
+import { bookingEvent, notify as push } from './notify.service.js'
 import { ApiError } from '../utils/ApiError.js'
+import { commissionPercent, recordJobEarning, split } from './ledger.service.js'
+import { recordCashPayment } from './payments.service.js'
 
 /**
  * Ambulance dispatch (Phase 5).
@@ -21,8 +24,6 @@ import { ApiError } from '../utils/ApiError.js'
  * `recoverDispatch()` re-schedules or re-offers anything left mid-offer.
  */
 
-/** Driver's share until commission rules arrive in Phase 6. */
-const DRIVER_SHARE = 0.8
 /** A GPS fix older than this doesn't count for "nearest driver". */
 const STALE_LOCATION_MS = 3 * 60 * 1000
 
@@ -49,7 +50,8 @@ export function bookingOut(b, viewer = 'customer') {
     pickup: b.pickup,
     hospital: b.hospital,
     distanceKm: b.distanceKm,
-    fare: viewer === 'driver' ? { estimate: b.fare?.estimate, driverShare: b.fare?.driverShare ?? Math.round((b.fare?.estimate || 0) * DRIVER_SHARE) } : b.fare,
+    fare: viewer === 'driver' ? { estimate: b.fare?.estimate, final: b.fare?.final, driverShare: b.fare?.driverShare } : b.fare,
+    payment: b.payment?.status ? { status: b.payment.status, method: b.payment.method, amount: b.payment.amount } : null,
     timeline: b.timeline,
     createdAt: b.createdAt,
     cancelReason: b.cancelReason,
@@ -70,6 +72,7 @@ export function bookingOut(b, viewer = 'customer') {
 }
 
 const notifyAll = (b) => {
+  bookingEvent('ambulance', b)
   emitToUser(String(b.customer), 'booking:update', bookingOut(b, 'customer'))
   emitToBooking(String(b._id), 'booking:update', bookingOut(b, 'customer'))
   if (b.driver) emitToUser(String(b.driver), 'trip:update', bookingOut(b, 'driver'))
@@ -116,6 +119,8 @@ export async function createBooking({ customerId, input, source = 'app' }) {
   if (active && source === 'app') throw new ApiError(409, 'You already have an ambulance on the way. Open it from Bookings.', { code: 'ACTIVE_BOOKING' })
 
   const fare = estimateFare(type, km)
+  // Shown to drivers on the offer; recalculated with their own rule when the trip completes.
+  const percent = await commissionPercent('ambulance', null)
   const booking = await AmbulanceBooking.create({
     code: await newCode(),
     customer: customerId,
@@ -125,7 +130,7 @@ export async function createBooking({ customerId, input, source = 'app' }) {
     pickup: { address: input.pickup.address, landmark: input.pickup.landmark || '', location: pickupLocation },
     hospital,
     distanceKm: km == null ? undefined : Math.round(km * 10) / 10,
-    fare: { ...fare, driverShare: Math.round(fare.estimate * DRIVER_SHARE) },
+    fare: { ...fare, commissionPercent: percent, driverShare: split(fare.estimate, percent).share },
     source,
     timeline: [{ status: 'searching', by: source }],
   })
@@ -185,6 +190,7 @@ export async function dispatchNext(bookingId) {
       offer: { expiresAt, seconds, distanceToPickupKm: km == null ? null : Math.round(km * 10) / 10, etaMinutes: etaMinutes(km) },
     })
     emitToOps('ops:booking', bookingOut(updated, 'admin'))
+    push('driver.new_offer', presence.user, { distance: km == null ? 'nearby' : `${Math.round(km * 10) / 10} km`, seconds }, { ref: { type: 'ambulance', id: String(booking._id) }, dedupeKey: `driver.new_offer:${booking._id}:${presence.user}` })
     clearTimer(booking._id)
     timers.set(String(booking._id), setTimeout(() => endOffer(booking._id, presence.user, 'timeout').catch(console.error), seconds * 1000 + 500))
     return
@@ -283,15 +289,39 @@ export async function advanceTrip(driverId, bookingId, { paymentCollected } = {}
   if (i === -1 || i === TRIP_FLOW.length - 1) throw new ApiError(409, 'This trip is already closed', { code: 'TRIP_CLOSED' })
   const next = TRIP_FLOW[i + 1]
   const update = { status: next, $push: { timeline: { status: next, by: 'driver' } } }
+  let earning = null
   if (next === 'completed') {
-    update['fare.final'] = current.fare?.estimate
-    update['fare.driverShare'] = Math.round((current.fare?.estimate || 0) * DRIVER_SHARE)
+    const final = current.fare?.estimate ?? 0
+    const percent = await commissionPercent('ambulance', driverId)
+    earning = { final, percent, ...split(final, percent) }
+    update['fare.final'] = final
+    update['fare.commissionPercent'] = percent
+    update['fare.commission'] = earning.commission
+    update['fare.driverShare'] = earning.share
     update.paymentCollected = Boolean(paymentCollected)
+    update.payment = { status: 'due' }
   }
   // Conditional on the current status, so a double tap can't skip a stage.
   const booking = await AmbulanceBooking.findOneAndUpdate({ _id: bookingId, driver: driverId, status: current.status }, update, { returnDocument: 'after' })
   if (!booking) throw new ApiError(409, 'The trip changed — refresh and try again', { code: 'STALE' })
-  if (next === 'completed') await DriverPresence.updateOne({ user: driverId, busyWith: bookingId }, { busyWith: null })
+  if (next === 'completed') {
+    await DriverPresence.updateOne({ user: driverId, busyWith: bookingId }, { busyWith: null })
+    // Driver's share into their ledger; cash taken from the customer counts against it.
+    await recordJobEarning({
+      user: driverId,
+      role: 'driver',
+      service: 'ambulance',
+      bookingId: booking._id,
+      bookingCode: booking.code,
+      gross: earning.final,
+      percent: earning.percent,
+      cashCollected: Boolean(paymentCollected),
+    })
+    if (paymentCollected) {
+      await recordCashPayment({ customerId: booking.customer, service: 'ambulance', bookingId: booking._id, bookingCode: booking.code, amount: earning.final })
+      return AmbulanceBooking.findById(booking._id).then((b) => (notifyAll(b), b))
+    }
+  }
   notifyAll(booking)
   return booking
 }

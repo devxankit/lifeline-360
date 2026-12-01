@@ -1610,5 +1610,27 @@
    "sortOrder": 30,
    "icon": "zap"
   }
+ ],
+ "labs": [
+  {
+   "code": "lab1",
+   "name": "Lifeline Diagnostics Lab",
+   "city": "Bengaluru",
+   "area": "Indiranagar",
+   "address": "",
+   "phone": "",
+   "accreditation": "NABL accredited (sample)",
+   "sortOrder": 10
+  },
+  {
+   "code": "lab2",
+   "name": "Metro Pathology Centre",
+   "city": "New Delhi",
+   "area": "Connaught Place",
+   "address": "",
+   "phone": "",
+   "accreditation": "",
+   "sortOrder": 20
+  }
  ]
 }

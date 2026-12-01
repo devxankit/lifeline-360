@@ -1,4 +1,13 @@
 import { Router } from 'express'
+import { moderateSchema } from '../../../validation/nursingSchemas.js'
+import { assignAgentSchema, bloodRespondSchema, closeAppointmentSchema } from '../../../validation/labSchemas.js'
+import { uploadDocument } from '../../../middleware/upload.js'
+import * as notifications from '../../../controllers/admin/notifications.controller.js'
+import * as support from '../../../controllers/admin/support.controller.js'
+import * as reports from '../../../controllers/admin/reports.controller.js'
+import * as panel from '../../../controllers/admin/panel.controller.js'
+import { bloodStockSchema, sendToLabSchema } from '../../../validation/supportSchemas.js'
+import { campaignSchema, staffReplySchema, templateSchema, ticketUpdateSchema } from '../../../validation/supportSchemas.js'
 import authRoutes from './auth.routes.js'
 import * as staff from '../../../controllers/admin/staff.controller.js'
 import * as roles from '../../../controllers/admin/roles.controller.js'
@@ -17,6 +26,8 @@ import { uploadImage } from '../../../middleware/upload.js'
 import * as catalog from '../../../controllers/admin/catalog.controller.js'
 import * as partners from '../../../controllers/admin/partners.controller.js'
 import * as operations from '../../../controllers/admin/operations.controller.js'
+import * as finance from '../../../controllers/admin/finance.controller.js'
+import { adjustmentSchema, commissionRuleSchema, couponSchema, payoutCreateSchema, payoutPaidSchema, refundSchema } from '../../../validation/financeSchemas.js'
 import { adminAssignSchema, requiredReasonSchema } from '../../../validation/bookingSchemas.js'
 import { docTypeSchema, reviewDocSchema, reviewPartnerSchema } from '../../../validation/partnerSchemas.js'
 
@@ -98,6 +109,85 @@ router.get('/bookings/ambulance', can('bookings.view'), operations.list)
 router.get('/bookings/ambulance/:id', can('bookings.view'), operations.getOne)
 router.post('/bookings/ambulance/:id/assign', can('operations.dispatch'), validate(adminAssignSchema), operations.assign)
 router.post('/bookings/ambulance/:id/cancel', can('operations.dispatch'), validate(requiredReasonSchema), operations.cancel)
+router.get('/bookings/lab', can('bookings.view'), operations.listLab)
+router.get('/bookings/lab/:id', can('bookings.view'), operations.getLab)
+router.post('/bookings/lab/:id/assign', can('bookings.write'), validate(assignAgentSchema), operations.assignLabAgent)
+router.post('/bookings/lab/:id/collected', can('bookings.write'), operations.labCollected)
+router.post('/bookings/lab/:id/processing', can('bookings.write'), operations.labProcessing)
+router.post('/bookings/lab/:id/report', can('bookings.write'), uploadDocument, operations.uploadLabReport)
+router.post('/bookings/lab/:id/cash', can('bookings.write'), operations.labCash)
+router.post('/bookings/lab/:id/cancel', can('bookings.write'), validate(requiredReasonSchema), operations.cancelLabBooking)
+router.get('/bookings/doctor', can('bookings.view'), operations.listDoctor)
+router.get('/bookings/doctor/:id', can('bookings.view'), operations.getDoctor)
+router.post('/bookings/doctor/:id/close', can('bookings.write'), validate(closeAppointmentSchema), operations.closeDoctor)
+router.post('/bookings/doctor/:id/cash', can('bookings.write'), operations.doctorCash)
+router.post('/bookings/doctor/:id/cancel', can('bookings.write'), validate(requiredReasonSchema), operations.cancelDoctor)
+router.get('/bookings/blood', can('bookings.view'), operations.listBlood)
+router.get('/bookings/blood/:id', can('bookings.view'), operations.getBlood)
+router.post('/bookings/blood/:id/respond', can('bookings.write'), validate(bloodRespondSchema), operations.respondBlood)
+router.post('/bookings/blood/:id/collected', can('bookings.write'), operations.collectedBloodAdmin)
+router.post('/bookings/blood/:id/cancel', can('bookings.write'), validate(requiredReasonSchema), operations.cancelBloodAdmin)
+// --- Phase 10: notifications, support, reports ---
+router.get('/notification-templates', can('notifications.view'), notifications.templates)
+router.put('/notification-templates/:key', can('notifications.send'), validate(templateSchema), notifications.updateTemplate)
+router.delete('/notification-templates/:key', can('notifications.send'), notifications.resetTemplate)
+router.get('/campaigns', can('notifications.view'), notifications.campaigns)
+router.post('/campaigns/preview', can('notifications.send'), notifications.preview)
+router.post('/campaigns', can('notifications.send'), validate(campaignSchema), notifications.send)
+router.get('/support/tickets', can('support.view'), support.list)
+router.get('/support/tickets/:id', can('support.view'), support.getOne)
+router.post('/support/tickets/:id/reply', can('support.write'), validate(staffReplySchema), support.reply)
+router.patch('/support/tickets/:id', can('support.write'), validate(ticketUpdateSchema), support.update)
+router.get('/reports/summary', can('reports.view'), reports.summary)
+router.get('/reports/datasets', can('reports.view'), reports.datasets)
+router.get('/reports/export/:dataset', can('reports.export'), reports.exportCsv)
+router.post('/bookings/lab/:id/send-to-lab', can('bookings.write'), validate(sendToLabSchema), operations.sendToLab)
+
+// --- Phase 10: partner panels (lab / blood bank staff, limited to their own place) ---
+const bloodPanel = [can('bloodBanks.write'), panel.requireScope('blood_bank')]
+router.get('/panel/blood/requests', ...bloodPanel, panel.bloodRequests)
+router.get('/panel/blood/requests/:id', ...bloodPanel, panel.bloodRequest)
+router.post('/panel/blood/requests/:id/respond', ...bloodPanel, validate(bloodRespondSchema), panel.bloodRespond)
+router.post('/panel/blood/requests/:id/collected', ...bloodPanel, panel.bloodCollected)
+router.get('/panel/blood/stock', ...bloodPanel, panel.stock)
+router.put('/panel/blood/stock', ...bloodPanel, validate(bloodStockSchema), panel.updateStock)
+const labPanel = [can('labs.write'), panel.requireScope('lab')]
+router.get('/panel/lab/bookings', ...labPanel, panel.labBookings)
+router.get('/panel/lab/bookings/:id', ...labPanel, panel.labBooking)
+router.post('/panel/lab/bookings/:id/processing', ...labPanel, panel.labProcessing)
+router.post('/panel/lab/bookings/:id/report', ...labPanel, uploadDocument, panel.labReport)
+router.get('/panel/lab/bookings/:id/report', ...labPanel, panel.labReportFile)
+router.get('/memberships', can('users.view'), operations.listMemberships)
+router.post('/memberships/:id/cancel', can('users.write'), validate(requiredReasonSchema), operations.cancelMembership)
+router.get('/bookings/nursing', can('bookings.view'), operations.listNursing)
+router.get('/bookings/nursing/:id', can('bookings.view'), operations.getNursing)
+router.post('/bookings/nursing/:id/cancel', can('bookings.write'), validate(requiredReasonSchema), operations.cancelNursingBooking)
+router.post('/bookings/nursing/:id/retry', can('bookings.write'), operations.retryNursingBooking)
+router.post('/bookings/nursing/:id/review', can('bookings.write'), validate(moderateSchema), operations.moderateNursingReview)
+router.get('/bookings/medicine', can('bookings.view'), operations.listMedicine)
+router.get('/bookings/medicine/:id', can('bookings.view'), operations.getMedicine)
+router.post('/bookings/medicine/:id/cancel', can('bookings.write'), validate(requiredReasonSchema), operations.cancelMedicineOrder)
+router.post('/bookings/medicine/:id/retry', can('bookings.write'), operations.retryMedicineOrder)
+
+// --- Phase 6: payments, commission, payouts, coupons ---
+router.get('/commission-rules', can('pricing.view'), finance.listCommissionRules)
+router.post('/commission-rules', can('pricing.write'), validate(commissionRuleSchema), finance.commissionRules.create)
+router.put('/commission-rules/:id', can('pricing.write'), validate(commissionRuleSchema), finance.commissionRules.update)
+router.delete('/commission-rules/:id', can('pricing.write'), finance.commissionRules.remove)
+router.get('/payments', can('payments.view'), finance.listPayments)
+router.post('/payments/:id/refund', can('payments.payout'), validate(refundSchema), finance.refund)
+router.get('/balances', can('payments.view'), finance.balances)
+router.get('/balances/:userId', can('payments.view'), finance.ledger)
+router.post('/balances/:userId/adjust', can('payments.payout'), validate(adjustmentSchema), finance.adjust)
+router.get('/payouts', can('payments.view'), finance.listPayouts)
+router.post('/payouts', can('payments.payout'), validate(payoutCreateSchema), finance.createPayout)
+router.post('/payouts/:id/paid', can('payments.payout'), validate(payoutPaidSchema), finance.markPayoutPaid)
+router.post('/payouts/:id/cancel', can('payments.payout'), finance.cancelPayout)
+router.get('/coupons', can('offers.view'), finance.coupons.list)
+router.post('/coupons', can('offers.write'), validate(couponSchema), finance.coupons.create)
+router.put('/coupons/:id', can('offers.write'), validate(couponSchema), finance.coupons.update)
+router.delete('/coupons/:id', can('offers.write'), finance.coupons.remove)
+router.get('/coupons/:id/redemptions', can('offers.view'), finance.redemptions)
 
 router.get('/enquiries', can('enquiries.view'), enquiries.list)
 router.patch('/enquiries/:id', can('enquiries.write'), validate(enquiryUpdateSchema), enquiries.update)

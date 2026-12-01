@@ -1,0 +1,99 @@
+import mongoose from 'mongoose'
+
+const { Schema } = mongoose
+
+/**
+ * searching   – looking for a pharmacy (offered to one at a time)
+ * new         – offered to a pharmacy; it must accept before `offer.expiresAt`
+ * quote_sent  – the pharmacy changed items/prices (prescription or stock); waiting for the customer
+ * packing     – accepted (and quote approved, if any); being packed
+ * ready       – packed, waiting to go out
+ * delivered   – handed to the customer (completes the order)
+ * cancelled   – by the customer (before packing) or an admin
+ * no_vendor   – no pharmacy could take it
+ */
+export const MEDICINE_STATUSES = ['searching', 'new', 'quote_sent', 'packing', 'ready', 'delivered', 'cancelled', 'no_vendor']
+export const MEDICINE_ACTIVE = ['searching', 'new', 'quote_sent', 'packing', 'ready']
+
+const itemSchema = new Schema(
+  {
+    medicine: { type: String, required: true }, // Medicine.code
+    name: String,
+    pack: String,
+    rx: Boolean,
+    qty: { type: Number, required: true, min: 1 },
+    mrp: Number,
+    price: Number, // per unit, as charged
+    unavailable: { type: Boolean, default: false },
+    substitute: { type: String, default: '' },
+  },
+  { _id: false }
+)
+
+const point = { lat: Number, lng: Number }
+
+const medicineOrderSchema = new Schema(
+  {
+    code: { type: String, required: true, unique: true }, // LL-M-12345
+    customer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    status: { type: String, enum: MEDICINE_STATUSES, default: 'searching' },
+    items: { type: [itemSchema], validate: (v) => v.length > 0 },
+    prescription: { file: { type: Schema.Types.ObjectId, ref: 'PrivateFile' }, note: String },
+    needsPrescription: { type: Boolean, default: false },
+    address: {
+      label: String,
+      line: { type: String, required: true },
+      area: String,
+      city: String,
+      pincode: String,
+      location: point,
+    },
+    paymentMethod: { type: String, enum: ['cod', 'online'], default: 'cod' },
+    /** 4-digit code the customer gives the delivery person; the pharmacy enters it to mark delivered. */
+    deliveryOtp: String,
+    totals: {
+      items: Number, // sum of available items
+      deliveryFee: Number,
+      total: Number,
+      commission: Number,
+      commissionPercent: Number,
+      vendorShare: Number,
+    },
+    vendor: { type: Schema.Types.ObjectId, ref: 'User' },
+    vendorSnapshot: { name: String, area: String, phone: String },
+    offer: { vendor: { type: Schema.Types.ObjectId, ref: 'User' }, expiresAt: Date },
+    offers: [
+      {
+        vendor: { type: Schema.Types.ObjectId, ref: 'User' },
+        distanceKm: Number,
+        itemsInStock: Number,
+        offeredAt: Date,
+        response: { type: String, enum: ['accepted', 'rejected', 'timeout', 'withdrawn'] },
+        reason: String,
+        at: Date,
+      },
+    ],
+    quoteSentAt: Date,
+    readyAt: Date,
+    deliveredAt: Date,
+    cashCollected: { type: Boolean, default: false },
+    payment: {
+      status: { type: String, enum: ['due', 'paid'] },
+      method: { type: String, enum: ['online', 'cash'] },
+      paymentId: { type: Schema.Types.ObjectId, ref: 'Payment' },
+      amount: Number,
+      discount: Number,
+    },
+    timeline: [{ status: String, at: { type: Date, default: Date.now }, by: String, note: String }],
+    cancelReason: { type: String, default: '' },
+    cancelledBy: { type: String, default: '' },
+  },
+  { timestamps: true }
+)
+medicineOrderSchema.index({ status: 1, createdAt: -1 })
+medicineOrderSchema.index({ customer: 1, createdAt: -1 })
+medicineOrderSchema.index({ vendor: 1, status: 1 })
+medicineOrderSchema.index({ 'offer.vendor': 1, status: 1 })
+medicineOrderSchema.index({ 'prescription.file': 1 })
+
+export default mongoose.model('MedicineOrder', medicineOrderSchema)

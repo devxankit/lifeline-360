@@ -68,6 +68,14 @@ export const CATALOG = {
       languages: strings(15),
       about: text(2000),
       availability: text(120),
+      consultDays: z.preprocess((v) => (Array.isArray(v) ? v.map((d) => String(d).trim().toLowerCase().slice(0, 3)) : v), z.array(z.enum(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], { error: 'Use mon, tue, wed, thu, fri, sat or sun' })).max(7).default(['mon', 'tue', 'wed', 'thu', 'fri', 'sat'])),
+      consultHours: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z
+        .string()
+        .trim()
+        .regex(/^(\s*([01]\d|2[0-3]):[0-5]\d\s*-\s*([01]\d|2[0-3]):[0-5]\d\s*)(,\s*([01]\d|2[0-3]):[0-5]\d\s*-\s*([01]\d|2[0-3]):[0-5]\d\s*)*$/, 'Use 24-hour ranges like 10:00-13:00, 17:00-20:00')
+        .default('10:00-13:00, 17:00-20:00')),
+      slotMinutes: z.preprocess((v) => (v === '' || v === null ? undefined : v), z.coerce.number().int().min(5).max(120).default(15)),
+      offersVideo: z.boolean().default(true),
     }),
     searchFields: ['code', 'name', 'clinic', 'area', 'city'],
     filterFields: ['specialty'],
@@ -190,6 +198,13 @@ export const CATALOG = {
     searchFields: ['code', 'name', 'city', 'area', 'state'],
     filterFields: ['city', 'state', 'ayushman'],
     publicSort: { state: 1, city: 1, sortOrder: 1, name: 1 },
+  },
+  labs: {
+    label: 'Laboratory',
+    Model: M.Lab,
+    schema: z.object({ ...common, name: required('the name', 160), city: text(80), area: text(120), address: text(300), phone: text(40), accreditation: text(80) }),
+    searchFields: ['code', 'name', 'city', 'area'],
+    filterFields: ['city'],
   },
   'blood-banks': {
     label: 'Blood bank',

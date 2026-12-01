@@ -2,7 +2,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AdminAuthProvider, useAdminAuth } from './context/AuthContext'
 import AdminLayout from './layout/AdminLayout'
 import { Spinner } from './components/common/ui'
-import { PLACEHOLDER_SECTIONS } from './navigation'
+import { PLACEHOLDER_SECTIONS, homePath } from './navigation'
 import LoginPage from './pages/auth/LoginPage'
 import ForgotPasswordPage from './pages/auth/ForgotPasswordPage'
 import ResetPasswordPage from './pages/auth/ResetPasswordPage'
@@ -20,7 +20,12 @@ import EnquiriesPage from './pages/enquiries/EnquiriesPage'
 import { CatalogPage, HospitalsPage, MembershipPage } from './pages/catalog/CatalogTabsPage'
 import { KycQueuePage, PartnersPage } from './pages/partners/PartnerPages'
 import { BookingsPage, LiveOperationsPage } from './pages/operations/OperationsPages'
+import { OffersPage, PaymentsPage, PricingPage } from './pages/finance/FinancePages'
 import ComingSoonPage from './pages/placeholder/ComingSoonPage'
+import NotificationsPage from './pages/engagement/NotificationsPage'
+import SupportPage from './pages/engagement/SupportPage'
+import ReportsPage from './pages/reports/ReportsPage'
+import { BloodBanksPage, LabsPage } from './pages/panels/PartnerPanels'
 import ForbiddenPage from './pages/placeholder/ForbiddenPage'
 
 function RequireAuth({ children }) {
@@ -32,12 +37,17 @@ function RequireAuth({ children }) {
 }
 
 function GuestOnly({ children }) {
-  const { status } = useAdminAuth()
+  const { status, admin } = useAdminAuth()
   const location = useLocation()
   if (status === 'loading') return <Spinner className="min-h-dvh" />
   // After sign-in, return to the page that sent the admin here.
-  if (status === 'in') return <Navigate to={location.state?.from || '/admin/dashboard'} replace />
+  if (status === 'in') return <Navigate to={location.state?.from || homePath(admin)} replace />
   return children
+}
+
+function HomeRedirect() {
+  const { admin } = useAdminAuth()
+  return <Navigate to={homePath(admin)} replace />
 }
 
 function Can({ permission, children }) {
@@ -73,6 +83,14 @@ export default function AdminRoutes() {
           <Route path="kyc" element={<Can permission="kyc.view"><KycQueuePage /></Can>} />
           <Route path="operations" element={<Can permission="operations.view"><LiveOperationsPage /></Can>} />
           <Route path="bookings" element={<Can permission="bookings.view"><BookingsPage /></Can>} />
+          <Route path="pricing" element={<Can permission="pricing.view"><PricingPage /></Can>} />
+          <Route path="payments" element={<Can permission="payments.view"><PaymentsPage /></Can>} />
+          <Route path="offers" element={<Can permission="offers.view"><OffersPage /></Can>} />
+          <Route path="notifications" element={<Can permission="notifications.view"><NotificationsPage /></Can>} />
+          <Route path="support" element={<Can permission="support.view"><SupportPage /></Can>} />
+          <Route path="reports" element={<Can permission="reports.view"><ReportsPage /></Can>} />
+          <Route path="labs" element={<Can permission="labs.view"><LabsPage /></Can>} />
+          <Route path="blood-banks" element={<Can permission="bloodBanks.view"><BloodBanksPage /></Can>} />
           <Route path="drivers" element={<Can permission="drivers.view"><PartnersPage key="driver" role="driver" title="Drivers & fleet" description="Ambulance drivers and their vehicles. Open one to see documents, or to suspend or reinstate." /></Can>} />
           <Route path="vendors" element={<Can permission="vendors.view"><PartnersPage key="vendor" role="vendor" title="Medicine vendors" description="Pharmacies selling through Lifeline 360." /></Can>} />
           <Route path="caretakers" element={<Can permission="caretakers.view"><PartnersPage key="caretaker" role="caretaker" title="Nurses & caretakers" description="Home nursing and caretaker partners." /></Can>} />
@@ -83,7 +101,7 @@ export default function AdminRoutes() {
               element={<Can permission={section.permission}><ComingSoonPage section={section} /></Can>}
             />
           ))}
-          <Route path="*" element={<Navigate to="dashboard" replace />} />
+          <Route path="*" element={<HomeRedirect />} />
         </Route>
       </Routes>
     </AdminAuthProvider>

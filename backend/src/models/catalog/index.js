@@ -46,7 +46,11 @@ export const Doctor = model('Doctor', {
   city: { type: String, default: '' },
   languages: { type: [String], default: [] },
   about: { type: String, default: '' },
-  availability: { type: String, default: '' }, // e.g. "Available today at 4:30 PM" (until slots arrive in Phase 9)
+  availability: { type: String, default: '' }, // optional note shown on the card
+  consultDays: { type: [String], default: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'] },
+  consultHours: { type: String, default: '10:00-13:00, 17:00-20:00' },
+  slotMinutes: { type: Number, default: 15 },
+  offersVideo: { type: Boolean, default: true },
 })
 
 export const MedicineCategory = model('MedicineCategory', {
@@ -147,6 +151,16 @@ export const BloodBank = model('BloodBank', {
   hours: { type: String, default: 'Open 24 hours' },
   /** Units per blood group, e.g. { 'A+': 12 }. Blood banks update this themselves from Phase 9. */
   stock: { type: Map, of: Number, default: {} },
+})
+
+/** Partner laboratories that process home-collected samples (Phase 10). */
+export const Lab = model('Lab', {
+  name: { type: String, required: true },
+  city: { type: String, default: '' },
+  area: { type: String, default: '' },
+  address: { type: String, default: '' },
+  phone: { type: String, default: '' },
+  accreditation: { type: String, default: '' }, // e.g. NABL MC-1234
 })
 
 export const MembershipPlan = model('MembershipPlan', {

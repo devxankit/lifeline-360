@@ -1,10 +1,11 @@
 import React, { useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, TextInput, View, ViewStyle, StyleProp } from 'react-native';
+import { Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, TextInput, View, ViewStyle, StyleProp } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bell, Camera, CheckCircle2, FileText, X } from 'lucide-react-native';
 import { Badge, Button, RadioDot, T, colors, radius, service } from '../ui';
 import { usePartnerStore } from '../store/PartnerStore';
+import { loadSession } from '../api/client';
 import { BookingStatus, OrderStatus, PartnerRole, Prescription } from '../store/types';
 
 /** Accent colours per role: mint for vendors, lavender for caretakers, teal stays the action colour. */
@@ -204,7 +205,25 @@ export const BookingStatusPill = ({ status, reason }: { status: BookingStatus; r
 /* --------------------------------------------------------- Prescription */
 
 /** The uploaded prescription, drawn as a doctor's slip (the real image comes from storage later). */
+/** The customer's prescription photo, loaded with the pharmacy's sign-in token. */
+function RxPhoto({ url }: { url: string }) {
+  const [token, setToken] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    loadSession().then((s) => setToken(s?.accessToken ?? null)).catch(() => undefined);
+  }, []);
+  if (!token) return null;
+  return <Image accessibilityLabel="Prescription photo" source={{ uri: url, headers: { Authorization: `Bearer ${token}` } }} resizeMode="contain" style={{ width: '100%', height: 360, borderRadius: radius.md, backgroundColor: '#F4F1EA' }} />;
+}
+
 export function RxPaper({ rx, patient, compact }: { rx: Prescription; patient: string; compact?: boolean }) {
+  if (rx.imageUrl) {
+    return (
+      <View style={{ gap: 8 }}>
+        <RxPhoto url={rx.imageUrl} />
+        {rx.lines.length ? <T size={12.5} color={colors.muted}>Customer chose: {rx.lines.join(' · ')}</T> : null}
+      </View>
+    );
+  }
   return (
     <View style={{ backgroundColor: '#FFFDF7', borderRadius: radius.md, borderWidth: 1, borderColor: '#EAE3D2', padding: 16, gap: 10 }}>
       <View style={{ borderBottomWidth: 1, borderBottomColor: '#E7DEC8', paddingBottom: 8 }}>

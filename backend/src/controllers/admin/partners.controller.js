@@ -6,6 +6,7 @@ import { hasPermission } from '../../middleware/authMiddleware.js'
 import { ApiError } from '../../utils/ApiError.js'
 import { escapeRegex, listMeta, parseListQuery } from '../../utils/pagination.js'
 import { crudController } from './crud.factory.js'
+import { notify } from '../../services/notify.service.js'
 
 const VIEW_PERMISSION = { driver: 'drivers.view', vendor: 'vendors.view', caretaker: 'caretakers.view' }
 const WRITE_PERMISSION = { driver: 'drivers.write', vendor: 'vendors.write', caretaker: 'caretakers.write' }
@@ -119,6 +120,8 @@ export async function review(req, res) {
   partner.reviewedAt = new Date()
   partner.reviewedBy = req.admin._id
   await partner.save()
+  if (decision === 'approve') notify('partner.approved', partner.user?._id ?? partner.user, {}, { dedupeKey: `partner.approved:${partner._id}` })
+  if (decision === 'reject') notify('partner.rejected', partner.user?._id ?? partner.user, { reason: reason || 'Please check your documents and submit again.' }, { dedupeKey: `partner.rejected:${partner._id}:${Date.now()}` })
   await audit(req, { action: `partner.${decision}`, entity: 'Partner', entityId: partner._id, before, after: { status: partner.status }, meta: { role: partner.role, reason } })
   return getOne(req, res)
 }
@@ -126,7 +129,13 @@ export async function review(req, res) {
 /** GET /api/v1/admin/files/:id — a KYC upload, for reviewers. */
 export async function file(req, res) {
   const doc = await KycDocument.findOne({ file: req.params.id }).populate('partner', 'role').lean()
-  if (!doc) throw new ApiError(404, 'File not found')
+  if (!doc) {
+    // Prescriptions on medicine orders: staff who can see bookings.
+    const { default: MedicineOrder } = await import('../../models/bookings/MedicineOrder.js')
+    if (!(await MedicineOrder.exists({ 'prescription.file': req.params.id }))) throw new ApiError(404, 'File not found')
+    if (!hasPermission(req.admin, 'bookings.view')) throw new ApiError(403, 'You do not have permission to do this', { code: 'FORBIDDEN' })
+    return sendPrivateFile(res, req.params.id)
+  }
   if (!canSeeRole(req.admin, doc.partner.role)) throw new ApiError(403, 'You do not have permission to do this', { code: 'FORBIDDEN' })
   await sendPrivateFile(res, req.params.id)
 }

@@ -15,6 +15,15 @@ async function loadRole(id, actor) {
   return role
 }
 
+/** Partner staff: check the lab / blood bank exists and keep its name for the panel header. */
+async function resolveScope(scope) {
+  if (!scope) return { kind: '', code: '', name: '' }
+  const { Lab, BloodBank } = await import('../../models/catalog/index.js')
+  const place = await (scope.kind === 'lab' ? Lab : BloodBank).findOne({ code: scope.code }).lean()
+  if (!place) throw ApiError.validation('Please correct the highlighted fields.', { scope: scope.kind === 'lab' ? 'Choose a laboratory' : 'Choose a blood bank' })
+  return { kind: scope.kind, code: place.code, name: place.name }
+}
+
 /** GET /api/v1/admin/staff?search&role&status&page&limit&sort */
 export async function list(req, res) {
   const q = parseListQuery(req.query, { allowedSort: ['createdAt', 'name', 'email', 'lastLoginAt'] })
@@ -43,11 +52,12 @@ export async function getOne(req, res) {
 /** POST /api/v1/admin/staff */
 export async function create(req, res) {
   const { name, email, phone, role, password } = req.body
+  const scope = await resolveScope(req.body.scope)
   if (await AdminUser.exists({ email })) {
     throw ApiError.validation('Please correct the highlighted fields.', { email: 'This email is already in use' })
   }
   await loadRole(role, req.admin)
-  const admin = await AdminUser.create({ name, email, phone, role, password })
+  const admin = await AdminUser.create({ name, email, phone, role, password, scope })
   await admin.populate('role')
   await audit(req, { action: 'staff.create', entity: 'AdminUser', entityId: admin._id, after: admin.toPublic() })
   res.status(201).json({ success: true, data: admin.toPublic() })
@@ -69,6 +79,7 @@ export async function update(req, res) {
   const before = admin.toPublic()
   if (req.body.role) await loadRole(req.body.role, req.admin)
 
+  if (req.body.scope !== undefined) admin.scope = await resolveScope(req.body.scope)
   for (const field of ['name', 'phone', 'role', 'status']) {
     if (req.body[field] !== undefined) admin[field] = req.body[field]
   }
@@ -76,7 +87,7 @@ export async function update(req, res) {
   await admin.save()
   await admin.populate('role')
 
-  if (req.body.status === 'disabled' || req.body.password || req.body.role) await revokeAllFor('admin', admin._id)
+  if (req.body.status === 'disabled' || req.body.password || req.body.role || req.body.scope !== undefined) await revokeAllFor('admin', admin._id)
 
   await audit(req, {
     action: 'staff.update',

@@ -2,6 +2,14 @@ import dotenv from 'dotenv'
 
 dotenv.config()
 
+/**
+ * Business time zone (Phase 11 recheck). Doctor slots, lab collection days and
+ * caretaker schedules are wall-clock times in India; most cloud servers run in
+ * UTC, which would shift every slot by 5½ hours. Node follows process.env.TZ,
+ * so set it before anything uses dates. Override with APP_TIMEZONE.
+ */
+process.env.TZ = process.env.APP_TIMEZONE || 'Asia/Kolkata'
+
 const toInt = (value, fallback) => {
   const parsed = Number.parseInt(value, 10)
   return Number.isFinite(parsed) ? parsed : fallback
@@ -74,6 +82,16 @@ export const env = {
     },
   },
 
+  payments: {
+    /** 'mock' (development: payments succeed after a test confirmation) | 'razorpay'. */
+    provider: (process.env.PAYMENT_PROVIDER || 'mock').toLowerCase(),
+    razorpay: {
+      keyId: process.env.RAZORPAY_KEY_ID || '',
+      keySecret: process.env.RAZORPAY_KEY_SECRET || '',
+      webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
+    },
+  },
+
   seedAdmin: {
     name: process.env.SEED_ADMIN_NAME || 'Super Admin',
     email: process.env.SEED_ADMIN_EMAIL || 'admin@lifeline360.in',
@@ -134,6 +152,14 @@ export const env = {
     maxFormAgeMs: toInt(process.env.MAX_FORM_AGE_MS, 6 * 60 * 60 * 1000),
   },
 
+  /** Push notifications (Phase 10). */
+  push: {
+    provider: (process.env.PUSH_PROVIDER || 'none').toLowerCase(),
+    projectId: process.env.FCM_PROJECT_ID || '',
+    clientEmail: process.env.FCM_CLIENT_EMAIL || '',
+    privateKey: process.env.FCM_PRIVATE_KEY || '',
+  },
+
   rateLimit: {
     windowMs: toInt(process.env.RATE_LIMIT_WINDOW_MS, 15 * 60 * 1000),
     /** Submissions per IP per window. The legacy PHP allowed 1 per 300s. */
@@ -155,6 +181,24 @@ export const isCaptchaEnabled = Boolean(env.captcha.turnstileSecret)
  * Warns loudly about configuration that is fine locally but wrong in
  * production. Called once at startup.
  */
+/**
+ * Settings that must never reach production (Phase 11). The server refuses to
+ * start instead of running unsafely. Called once at startup.
+ */
+export function assertProductionConfig() {
+  if (!isProduction) return
+  const problems = []
+  if (env.auth.accessSecret.startsWith('dev_') || env.auth.accessSecret.length < 32) problems.push('JWT_ACCESS_SECRET must be a long random value (32+ characters).')
+  if (env.auth.encryptionKey.startsWith('dev_') || env.auth.encryptionKey.length < 32) problems.push('ENCRYPTION_KEY must be a long random value (32+ characters).')
+  if (env.sms.provider === 'console') problems.push('SMS_PROVIDER is "console" — OTPs would be written to the server log. Use msg91 or twilio.')
+  if (env.payments.provider === 'mock') problems.push('PAYMENT_PROVIDER is "mock" — set razorpay with live keys.')
+  if (env.otp.devCode && !env.otp.testPhones.length) problems.push('OTP_DEV_CODE is set without OTP_TEST_PHONES — remove it in production.')
+  if (/localhost|127\.0\.0\.1/.test(env.mongodbUri)) problems.push('MONGODB_URI points at a local database.')
+  if (problems.length) {
+    throw new Error(`Refusing to start in production:\n  - ${problems.join('\n  - ')}`)
+  }
+}
+
 export function reportConfigWarnings() {
   const warnings = []
 
@@ -172,6 +216,10 @@ export function reportConfigWarnings() {
 
   if (env.sms.provider === 'console') {
     warnings.push('SMS_PROVIDER is "console" — OTPs are printed to this log, not texted.')
+  }
+
+  if (env.payments.provider === 'mock') {
+    warnings.push('PAYMENT_PROVIDER is "mock" — payments are simulated. Set PAYMENT_PROVIDER=razorpay with RAZORPAY_* keys for real payments.')
   }
 
   if (isProduction && env.auth.accessSecret.startsWith('dev_')) {

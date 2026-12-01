@@ -10,6 +10,8 @@ const adminUserSchema = new mongoose.Schema(
     password: { type: String, required: true, select: false },
     role: { type: mongoose.Schema.Types.ObjectId, ref: 'AdminRole', required: true },
     status: { type: String, enum: ['active', 'disabled'], default: 'active' },
+    /** Partner staff (Phase 10): limited to one lab or blood bank (catalogue code). Empty = Lifeline 360 staff. */
+    scope: { kind: { type: String, enum: ['', 'lab', 'blood_bank'], default: '' }, code: { type: String, default: '' }, name: { type: String, default: '' } },
 
     twoFactorEnabled: { type: Boolean, default: false },
     /** AES-encrypted base32 secret (see utils/crypto.js). */
@@ -49,6 +51,7 @@ adminUserSchema.methods.toPublic = function toPublic() {
     phone: this.phone,
     status: this.status,
     twoFactorEnabled: this.twoFactorEnabled,
+    scope: this.scope?.kind ? { kind: this.scope.kind, code: this.scope.code, name: this.scope.name } : null,
     lastLoginAt: this.lastLoginAt,
     createdAt: this.createdAt,
     role: role

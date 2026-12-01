@@ -1,14 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Image, Pressable, ScrollView, StatusBar, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, StatusBar, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BadgeCheck, Calendar, Clock, Heart, MapPin, MessageSquare, Mic, MicOff, PhoneOff, Search, Share2, SwitchCamera, Video, VideoOff, Wallet } from 'lucide-react-native';
 import T from '../components/T';
-import { AppBar, Avatar, BottomBar, Button, Chip, IconButton, InfoRow, Rating, Section, StatusBadge } from '../components/ui';
+import { AppBar, Avatar, BottomBar, Button, Chip, IconButton, InfoRow, RadioDot, Rating, Section, StatusBadge } from '../components/ui';
 import { PatientPicker } from '../components/pickers';
 import { colors, radius } from '../theme';
 import { doctors, nextDays, slotsFor, specialties } from '../data/catalog';
 import { useStore } from '../store/AppStore';
 import { rupees } from '../utils/format';
+import { doctorApi, localDay, time12, type Appointment, type DoctorSlots } from '../api/phase9';
+import { payForBooking } from '../api/payments';
+import { ApiError } from '../api/client';
+import { useCatalogVersion } from '../api/catalog';
 
 /* ---------------------------------------------------------- Doctor list */
 
@@ -17,6 +21,7 @@ export function FindDoctorScreen({ navigation, route }: any) {
   const [today, setToday] = useState(false);
   const [video, setVideo] = useState(false);
   const [sort, setSort] = useState<'relevance' | 'fee' | 'exp'>('relevance');
+  const catalogVersion = useCatalogVersion();
 
   const list = useMemo(() => {
     let l = doctors.filter((d) => spec === 'all' || d.specialty === spec);
@@ -24,7 +29,7 @@ export function FindDoctorScreen({ navigation, route }: any) {
     if (sort === 'fee') l = [...l].sort((a, b) => (video ? a.feeVideo - b.feeVideo : a.feeClinic - b.feeClinic));
     if (sort === 'exp') l = [...l].sort((a, b) => b.exp - a.exp);
     return l;
-  }, [spec, today, sort, video]);
+  }, [spec, today, sort, video, catalogVersion]);
 
   const tabs = [{ id: 'all', label: 'All' }, ...specialties];
 
@@ -122,33 +127,70 @@ export function DoctorProfileScreen({ navigation, route }: any) {
   const [slot, setSlot] = useState<string | null>(null);
   const [patient, setPatient] = useState('Self');
   const [saved, setSaved] = useState(false);
+  const { user, family, addBooking, notify } = useStore();
   const days = useMemo(() => nextDays(7), []);
-  const groups = useMemo(() => slotsFor(day), [day]);
+  const [live, setLive] = useState<DoctorSlots | null>(null);
+  const [loadingSlots, setLoadingSlots] = useState(true);
+  const [pay, setPay] = useState<'online' | 'cash'>('online');
+  const [placing, setPlacing] = useState(false);
+  const date = localDay(days[day].date);
+  // Real slots from the doctor's consulting hours (falls back to the built-in sample if the server is unreachable).
+  useEffect(() => {
+    setLoadingSlots(true);
+    doctorApi
+      .slots(d.id, date)
+      .then(setLive)
+      .catch(() => setLive(null))
+      .finally(() => setLoadingSlots(false));
+  }, [d.id, date]);
+  const groups = live ? live.groups.map((g) => ({ name: g.name, slots: g.slots.map((s) => ({ label: time12(s.time), time: s.time, taken: s.taken })) })) : [];
   const free = groups.reduce((n, g) => n + g.slots.filter((s) => !s.taken).length, 0);
-  const fee = mode === 'video' ? d.feeVideo : d.feeClinic;
+  const baseFee = live ? (mode === 'video' ? live.doctor.feeVideo : live.doctor.feeClinic) : mode === 'video' ? d.feeVideo : d.feeClinic;
+  const discount = live ? live.memberDiscount[mode] : 0;
+  const fee = baseFee - discount;
+  const videoOff = live ? !live.doctor.offersVideo : false;
 
   useEffect(() => setSlot(null), [day]);
+  useEffect(() => {
+    if (videoOff && mode === 'video') setMode('clinic');
+  }, [videoOff, mode]);
 
-  const book = () => {
-    const when = `${days[day].label}, ${slot}`;
-    navigation.navigate('Checkout', {
-      idPrefix: 'D',
-      allowCash: mode === 'clinic',
-      draft: {
+  const book = async () => {
+    const chosen = groups.flatMap((g) => g.slots).find((s) => s.label === slot);
+    if (!chosen) return;
+    const person = patient === 'Self' ? { name: user?.name || 'Self', relation: 'Self' } : family.find((f) => f.name === patient);
+    setPlacing(true);
+    try {
+      const a = await doctorApi.book({
+        doctor: d.id,
+        mode,
+        date,
+        time: chosen.time,
+        patient: { name: person?.name || patient, age: Number((person as any)?.age) || undefined, gender: (person as any)?.gender || undefined, relation: person?.relation },
+        paymentMethod: mode === 'video' ? 'online' : pay,
+      });
+      addBooking({
+        id: a.id,
         service: 'doctor',
         title: d.name,
         subtitle: `${d.role} · ${mode === 'video' ? 'Video consultation' : d.clinic}`,
-        when,
+        when: `${days[day].label}, ${slot}`,
         status: 'Confirmed',
-        amount: fee,
-        meta: { doctorId: d.id, mode, slot, day: days[day].key, patient },
-      },
-      lines: [
-        { label: `${mode === 'video' ? 'Video' : 'Clinic'} consultation fee`, amount: fee },
-        { label: 'Platform fee', amount: 0 },
-      ],
-      total: fee,
-    });
+        amount: a.total,
+        createdAt: Date.now(),
+        meta: { serverId: a.id, code: a.code, doctorId: d.id, mode, slot, day: date, patient, method: a.paymentMethod },
+      });
+      notify({ title: 'Appointment booked', text: `${d.name} · ${days[day].label}, ${slot}`, service: 'doctor' });
+      // Video consults are paid now so the room can open on time.
+      if (a.paymentMethod === 'online') await payForBooking('doctor', a.id).catch(() => false);
+      navigation.reset({ index: 1, routes: [{ name: 'Main' }, { name: 'AppointmentDetail', params: { id: a.id } }] });
+    } catch (e) {
+      const fe = e instanceof ApiError ? (e as any).fieldErrors : null;
+      Alert.alert('Couldn’t book', (fe && (Object.values(fe)[0] as string)) || (e as Error).message);
+      if (fe?.time) doctorApi.slots(d.id, date).then(setLive).catch(() => undefined);
+    } finally {
+      setPlacing(false);
+    }
   };
 
   return (
@@ -207,11 +249,9 @@ export function DoctorProfileScreen({ navigation, route }: any) {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: 14 }}>
             {days.map((dd, i) => {
               const on = i === day;
-              const count = slotsFor(i).reduce((n, g) => n + g.slots.filter((s) => !s.taken).length, 0);
               return (
-                <Pressable key={dd.key} onPress={() => setDay(i)} style={{ width: 124, height: 56, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', gap: 2, backgroundColor: on ? colors.teal : colors.white, borderWidth: on ? 0 : 1, borderColor: colors.lineStrong }}>
+                <Pressable key={dd.key} onPress={() => setDay(i)} style={{ width: 112, height: 48, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? colors.teal : colors.white, borderWidth: on ? 0 : 1, borderColor: colors.lineStrong }}>
                   <T w="bold" size={13} color={on ? colors.white : colors.ink}>{dd.label}</T>
-                  <T w="semibold" size={11} color={on ? '#D6F1EC' : colors.green}>{count} slots available</T>
                 </Pressable>
               );
             })}
@@ -240,7 +280,8 @@ export function DoctorProfileScreen({ navigation, route }: any) {
                 </View>
               );
             })}
-            {free === 0 ? <T size={13} color={colors.muted}>No slots left on this day. Try another day.</T> : null}
+            {loadingSlots ? <ActivityIndicator color={colors.teal} /> : null}
+            {!loadingSlots && free === 0 ? <T size={13} color={colors.muted}>{live ? 'No slots on this day. Try another day.' : 'Couldn’t load slots. Check your connection.'}</T> : null}
           </View>
         </Section>
 
@@ -257,18 +298,27 @@ export function DoctorProfileScreen({ navigation, route }: any) {
               <View style={{ flex: 1 }}>
                 <T w="bold" size={14}>{d.clinic}</T>
                 <T size={12} color={colors.muted}>{d.area}, Bengaluru · {d.distance}</T>
-                <T size={12} color={colors.muted}>Mon–Sat · 9:00 AM – 7:00 PM</T>
               </View>
             </View>
+            {([['online', 'Pay now in the app'], ['cash', 'Pay at the clinic']] as const).map(([id, label]) => (
+              <Pressable key={id} onPress={() => setPay(id)} accessibilityRole="radio" accessibilityState={{ checked: pay === id }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 12 }}>
+                <T w="semibold" size={14} style={{ flex: 1 }}>{label}</T>
+                <RadioDot on={pay === id} />
+              </Pressable>
+            ))}
           </Section>
-        ) : null}
+        ) : (
+          <Section title="Video consultation">
+            <T size={13} color={colors.ink2} lh={19}>Pay now to confirm. Your private video room opens here 15 minutes before the appointment.</T>
+          </Section>
+        )}
       </ScrollView>
       <BottomBar>
         <View style={{ flexShrink: 1 }}>
           <T size={12} color={colors.muted} numberOfLines={1}>{slot ? `${days[day].label}, ${slot}` : 'Select a time slot'}</T>
-          <T w="extrabold" size={18}>{rupees(fee)}</T>
+          <T w="extrabold" size={18}>{rupees(fee)}{discount ? <T size={12} color={colors.green}>{'  '}member price</T> : null}</T>
         </View>
-        <Button title="Book appointment" disabled={!slot} onPress={book} style={{ flex: 1 }} />
+        <Button title={placing ? 'Booking…' : 'Book appointment'} disabled={!slot || placing} onPress={book} style={{ flex: 1 }} />
       </BottomBar>
     </View>
   );
@@ -285,7 +335,129 @@ function Stat({ value, label, border }: { value: string; label: string; border?:
 
 /* ---------------------------------------------------- Appointment detail */
 
-export function AppointmentDetailScreen({ navigation, route }: any) {
+export function AppointmentDetailScreen(props: any) {
+  const { bookings } = useStore();
+  const b = bookings.find((x) => x.id === props.route.params.id);
+  return b?.meta.serverId || !b ? <LiveAppointment {...props} /> : <DemoAppointment {...props} />;
+}
+
+const APPT_BADGE: Record<Appointment['status'], string> = { booked: 'Confirmed', completed: 'Completed', no_show: 'Missed', cancelled: 'Cancelled' };
+
+function LiveAppointment({ route }: any) {
+  const { updateBooking } = useStore();
+  const id: string = route.params.id;
+  const [a, setA] = useState<Appointment | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(
+    () =>
+      doctorApi
+        .get(id)
+        .then((x) => {
+          setA(x);
+          setError('');
+          updateBooking(x.id, { status: APPT_BADGE[x.status] });
+        })
+        .catch((e) => setError(e.message)),
+    [id, updateBooking],
+  );
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 30000); // the video link appears 15 minutes before the start
+    return () => clearInterval(t);
+  }, [load]);
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      Alert.alert('Something went wrong', (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!a) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <AppBar title="Appointment" />
+        <View style={{ padding: 24, alignItems: 'center' }}>{error ? <T color={colors.redText}>{error}</T> : <ActivityIndicator color={colors.teal} />}</View>
+      </View>
+    );
+  }
+  const start = new Date(a.startAt);
+  const when = `${start.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}, ${time12(a.time)}`;
+  const paid = a.payment?.status === 'paid';
+  const video = a.mode === 'video';
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <AppBar title="Appointment" subtitle={a.code} />
+      <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 16 }}>
+        <Section>
+          <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center' }}>
+            <Avatar name={a.doctor.name} size={64} rounded="md" />
+            <View style={{ flex: 1, gap: 2 }}>
+              <T w="bold" size={17}>{a.doctor.name}</T>
+              <T size={13} color={colors.ink2}>{a.doctor.role}</T>
+              <View style={{ marginTop: 4 }}><StatusBadge status={APPT_BADGE[a.status]} /></View>
+            </View>
+          </View>
+          <View style={{ marginTop: 14, padding: 12, borderRadius: radius.md, backgroundColor: colors.tealTint, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Calendar size={18} color={colors.tealDark} />
+            <View style={{ flex: 1 }}>
+              <T w="bold" size={14} color={colors.tealDeep}>{when}</T>
+              <T size={12} color={colors.tealDark}>{video ? 'Video consultation' : [a.doctor.clinic, a.doctor.area].filter(Boolean).join(', ')}</T>
+            </View>
+          </View>
+          {a.cancelReason ? <T size={13} color={colors.redText} style={{ marginTop: 10 }}>{a.cancelReason}</T> : null}
+        </Section>
+
+        {video && a.status === 'booked' ? (
+          <Section title="Video room">
+            {a.videoUrl ? (
+              <Button title="Join video consultation" icon={<Video size={18} color={colors.white} />} onPress={() => Linking.openURL(a.videoUrl!)} />
+            ) : (
+              <T size={13} color={colors.ink2} lh={19}>
+                {paid ? `The room opens here at ${new Date(a.videoOpensAt!).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}, 15 minutes before your appointment.` : 'Pay to confirm — the room opens here 15 minutes before your appointment.'}
+              </T>
+            )}
+          </Section>
+        ) : null}
+
+        {a.doctorNotes ? (
+          <Section title="Doctor’s notes">
+            <T size={13} color={colors.ink2} lh={20}>{a.doctorNotes}</T>
+          </Section>
+        ) : null}
+
+        <Section title="Payment">
+          <InfoRow label="Consultation fee" value={rupees(a.fee)} />
+          {a.memberDiscount ? <InfoRow label="Member discount" value={'− ' + rupees(a.memberDiscount)} /> : null}
+          <InfoRow label={paid ? 'Paid' : a.paymentMethod === 'cash' ? 'Pay at the clinic' : 'To pay'} value={rupees(a.total)} bold />
+          {!paid && a.status === 'booked' && a.paymentMethod === 'online' ? <Button title={`Pay ${rupees(a.total)}`} disabled={busy} style={{ marginTop: 10 }} onPress={() => act(() => payForBooking('doctor', a.id))} /> : null}
+        </Section>
+
+        {a.status === 'booked' ? (
+          <Section>
+            <Button
+              title="Cancel appointment"
+              variant="ghost"
+              disabled={busy}
+              onPress={() =>
+                Alert.alert('Cancel appointment?', paid ? 'Online payments are refunded to the original method.' : 'The slot will be released.', [
+                  { text: 'Keep it', style: 'cancel' },
+                  { text: 'Cancel appointment', style: 'destructive', onPress: () => act(() => doctorApi.cancel(a.id, 'Cancelled by patient')) },
+                ])
+              }
+            />
+          </Section>
+        ) : null}
+      </ScrollView>
+    </View>
+  );
+}
+
+function DemoAppointment({ navigation, route }: any) {
   const { bookings, updateBooking, notify } = useStore();
   const b = bookings.find((x) => x.id === route.params.id);
   if (!b) return null;

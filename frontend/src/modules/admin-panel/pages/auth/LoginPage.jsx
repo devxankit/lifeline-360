@@ -4,6 +4,7 @@ import { useAdminAuth } from '../../context/AuthContext'
 import { authApi } from '../../services/adminApi'
 import { Alert, Btn, Field } from '../../components/common/ui'
 import AuthShell from './AuthShell'
+import { homePath } from '../../navigation'
 
 export default function LoginPage() {
   const { signedIn } = useAdminAuth()
@@ -18,7 +19,7 @@ export default function LoginPage() {
 
   const done = (admin) => {
     signedIn(admin)
-    navigate(location.state?.from || '/admin/dashboard', { replace: true })
+    navigate(location.state?.from || homePath(admin), { replace: true })
   }
 
   const run = async (fn) => {

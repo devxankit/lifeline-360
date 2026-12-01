@@ -64,6 +64,18 @@ export const DEFAULT_ROLES = [
     permissions: ['dashboard.view', 'content.view', 'content.write', 'catalog.view', 'catalog.write', 'offers.view', 'offers.write'],
   },
   {
+    key: 'blood_bank_staff',
+    name: 'Blood bank staff',
+    description: 'Partner blood bank: answers requests for their own bank and keeps its stock up to date. Give them a blood bank when creating the login.',
+    permissions: ['bloodBanks.view', 'bloodBanks.write'],
+  },
+  {
+    key: 'lab_staff',
+    name: 'Laboratory staff',
+    description: 'Partner lab: processes the samples sent to their lab and uploads reports. Give them a laboratory when creating the login.',
+    permissions: ['labs.view', 'labs.write'],
+  },
+  {
     key: 'finance',
     name: 'Finance',
     description: 'Payments, payouts, commission and reports.',

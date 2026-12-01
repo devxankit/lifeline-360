@@ -407,22 +407,8 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
       Alert.alert('Could not close the trip', errorText(e));
       return;
     }
-    const share = done.fare?.driverShare ?? driverShareOf(req.estimatedFare);
-    const time = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
     setTrips((prev) => [toTripRecord(done), ...prev.filter((t) => t.id !== done.id)]);
-    // Earnings ledger stays on the phone until payouts arrive (Phase 6).
-    setTransactions((prev) => [
-      {
-        id: 'tx_' + Date.now(),
-        tripId: req.bookingCode,
-        title: `Emergency trip fare (${req.bookingCode})`,
-        date: `Today, ${time}`,
-        amount: share,
-        type: 'trip_credit',
-        status: 'settled',
-      },
-      ...prev,
-    ]);
+    // Earnings now live on the server ledger (Earnings screen reads /driver/earnings).
     setActiveTrip({ ...IDLE_TRIP, patientRating: rating });
     loadTrips();
   };

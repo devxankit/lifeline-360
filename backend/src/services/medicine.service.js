@@ -1,0 +1,441 @@
+import crypto from 'node:crypto'
+import MedicineOrder, { MEDICINE_ACTIVE } from '../models/bookings/MedicineOrder.js'
+import VendorItem from '../models/partners/VendorItem.js'
+import { Partner } from '../models/partners/index.js'
+import { Medicine } from '../models/catalog/index.js'
+import User from '../models/auth/User.js'
+import { getSetting } from './settings.service.js'
+import { distanceKm, isPoint } from './geo.js'
+import { commissionPercent, recordJobEarning, split } from './ledger.service.js'
+import { recordCashPayment } from './payments.service.js'
+import { emitToOps, emitToUser } from '../sockets/index.js'
+import { ApiError } from '../utils/ApiError.js'
+import { bookingEvent, notify as push } from './notify.service.js'
+
+/**
+ * Medicine orders (Phase 7). Same shape as ambulance dispatch: an order is
+ * offered to ONE pharmacy at a time for `ops.orderAcceptMinutes`; reject or
+ * timeout passes it on. Pharmacies are ranked by how many of the items they
+ * have in stock, then distance. The pharmacy delivers (its own rider) and
+ * marks the order delivered, which records its earning.
+ */
+
+const timers = new Map()
+const clearTimer = (id) => {
+  clearTimeout(timers.get(String(id)))
+  timers.delete(String(id))
+}
+
+/* -------------------------------------------------------------- shapes */
+
+const firstName = (n = '') => n.trim().split(/\s+/)[0] || 'Customer'
+
+/** What each side sees. Phone numbers aren't exchanged (masked calling comes later); admins see everything. */
+export function orderOut(o, viewer = 'customer') {
+  const base = {
+    id: o._id,
+    code: o.code,
+    status: o.status,
+    items: o.items,
+    needsPrescription: o.needsPrescription,
+    hasPrescription: Boolean(o.prescription?.file),
+    paymentMethod: o.paymentMethod,
+    totals: viewer === 'customer' ? { items: o.totals?.items, deliveryFee: o.totals?.deliveryFee, total: o.totals?.total } : o.totals,
+    payment: o.payment?.status ? { status: o.payment.status, method: o.payment.method, amount: o.payment.amount, discount: o.payment.discount } : null,
+    timeline: o.timeline,
+    createdAt: o.createdAt,
+    quoteSentAt: o.quoteSentAt,
+    readyAt: o.readyAt,
+    deliveredAt: o.deliveredAt,
+    cancelReason: o.cancelReason,
+  }
+  if (viewer === 'customer') {
+    return { ...base, address: o.address, vendor: o.vendor ? { name: o.vendorSnapshot?.name, area: o.vendorSnapshot?.area } : null, deliveryOtp: ['packing', 'ready'].includes(o.status) ? o.deliveryOtp : undefined }
+  }
+  if (viewer === 'vendor') {
+    const customer = o.customer?.name !== undefined ? o.customer : null
+    return {
+      ...base,
+      customerName: firstName(customer?.name),
+      address: { line: o.address?.line, area: o.address?.area, city: o.address?.city, pincode: o.address?.pincode, location: o.address?.location },
+      acceptBy: o.offer?.expiresAt ?? null,
+      distanceKm: o.offers?.at?.(-1)?.distanceKm ?? null,
+      cashCollected: o.cashCollected,
+    }
+  }
+  return { ...(o.toObject?.() ?? o), id: o._id }
+}
+
+const vendorView = async (o) => orderOut(await o.populate('customer', 'name'), 'vendor')
+
+async function notify(o) {
+  bookingEvent('medicine', o)
+  emitToUser(String(o.customer?._id ?? o.customer), 'order:update', orderOut(o, 'customer'))
+  if (o.vendor) emitToUser(String(o.vendor), 'vendor:order', await vendorView(o))
+  emitToOps('ops:order', orderOut(o, 'admin'))
+}
+
+/* -------------------------------------------------------------- pricing */
+
+async function deliveryFeeFor(itemsTotal) {
+  const fee = Number(await getSetting('medicine.deliveryFee')) || 0
+  const freeAbove = Number(await getSetting('medicine.freeDeliveryAbove')) || 0
+  return freeAbove && itemsTotal >= freeAbove ? 0 : fee
+}
+
+async function computeTotals(items) {
+  const itemsTotal = items.filter((i) => !i.unavailable).reduce((s, i) => s + i.price * i.qty, 0)
+  const deliveryFee = itemsTotal ? await deliveryFeeFor(itemsTotal) : 0
+  return { items: itemsTotal, deliveryFee, total: itemsTotal + deliveryFee }
+}
+
+/** Prices a cart from the master catalogue (pharmacies may quote lower later). */
+export async function priceCart(cart) {
+  const codes = [...new Set(cart.map((c) => c.medicine))]
+  const meds = await Medicine.find({ code: { $in: codes }, active: true }).lean()
+  const byCode = new Map(meds.map((m) => [m.code, m]))
+  const items = cart.map((c, i) => {
+    const m = byCode.get(c.medicine)
+    if (!m) throw ApiError.validation('Please correct the highlighted fields.', { [`items.${i}.medicine`]: 'This medicine is no longer available' })
+    return { medicine: m.code, name: m.name, pack: m.pack, rx: m.rx, qty: c.qty, mrp: m.mrp, price: m.price }
+  })
+  return { items, totals: await computeTotals(items), needsPrescription: items.some((i) => i.rx) }
+}
+
+/* -------------------------------------------------------------- creating */
+
+async function newCode() {
+  for (let i = 0; i < 10; i++) {
+    const code = `LL-M-${Math.floor(10000 + Math.random() * 90000)}`
+    if (!(await MedicineOrder.exists({ code }))) return code
+  }
+  throw new ApiError(500, 'Could not create an order code')
+}
+
+export async function createOrder(customerId, input) {
+  if ((await getSetting('service.medicine.enabled')) === false) throw new ApiError(503, 'Medicine delivery is paused right now.', { code: 'SERVICE_OFF' })
+  const { items, totals, needsPrescription } = await priceCart(input.items)
+  const minOrder = Number(await getSetting('medicine.minOrder')) || 0
+  if (totals.items < minOrder) throw ApiError.validation('Please correct the highlighted fields.', { items: `Minimum order is ₹${minOrder}` })
+  if (needsPrescription && !input.prescriptionFileId) {
+    throw ApiError.validation('Please correct the highlighted fields.', { prescriptionFileId: 'Upload a prescription for the medicines marked Rx' })
+  }
+  if (input.prescriptionFileId) {
+    const { PrivateFile } = await import('../models/partners/index.js')
+    if (!(await PrivateFile.exists({ _id: input.prescriptionFileId, owner: customerId, purpose: 'prescription' }))) {
+      throw ApiError.validation('Please correct the highlighted fields.', { prescriptionFileId: 'Upload the prescription again' })
+    }
+  }
+  const order = await MedicineOrder.create({
+    code: await newCode(),
+    customer: customerId,
+    items,
+    totals,
+    needsPrescription,
+    prescription: input.prescriptionFileId ? { file: input.prescriptionFileId, note: input.prescriptionNote || '' } : undefined,
+    address: { ...input.address, location: isPoint(input.address.location) ? input.address.location : undefined },
+    paymentMethod: input.paymentMethod,
+    deliveryOtp: String(crypto.randomInt(1000, 10000)),
+    timeline: [{ status: 'searching', by: 'customer' }],
+  })
+  emitToOps('ops:order', orderOut(order, 'admin'))
+  routeNext(order._id).catch((e) => console.error('[medicine] route failed', e))
+  return order
+}
+
+/* -------------------------------------------------------------- routing */
+
+/** Open, approved pharmacies not yet asked, ranked by items in stock then distance. */
+async function candidates(order) {
+  const asked = new Set(order.offers.map((o) => String(o.vendor)))
+  const radius = Number(await getSetting('medicine.maxRadiusKm')) || 8
+  const vendors = await Partner.find({ role: 'vendor', status: 'approved', storeOpen: true }).select('user displayName area city details').lean()
+  const busyCounts = await MedicineOrder.aggregate([{ $match: { 'offer.vendor': { $in: vendors.map((v) => v.user) }, status: 'new' } }, { $group: { _id: '$offer.vendor', n: { $sum: 1 } } }])
+  const pending = new Set(busyCounts.map((b) => String(b._id)))
+  const stock = await VendorItem.find({ vendor: { $in: vendors.map((v) => v.user) }, medicine: { $in: order.items.map((i) => i.medicine) }, inStock: true }).lean()
+  const here = order.address?.location
+  return vendors
+    .filter((v) => !asked.has(String(v.user)) && !pending.has(String(v.user)))
+    .map((v) => {
+      const have = order.items.filter((i) => stock.some((s) => String(s.vendor) === String(v.user) && s.medicine === i.medicine && s.stock >= i.qty)).length
+      const km = distanceKm(here, v.details?.location)
+      const reach = Math.min(radius, Number(v.details?.deliveryRadiusKm) || radius)
+      // No GPS on either side: fall back to the same pincode, else the same city.
+      const near = km != null ? km <= reach : (order.address?.pincode && v.details?.pincode === order.address.pincode) || (order.address?.city && v.city?.toLowerCase() === order.address.city.toLowerCase())
+      return { vendor: v, km, have, near }
+    })
+    .filter((c) => c.near && c.have > 0)
+    .sort((a, b) => b.have - a.have || (a.km ?? Infinity) - (b.km ?? Infinity))
+}
+
+export async function routeNext(orderId) {
+  const order = await MedicineOrder.findById(orderId)
+  if (!order || order.status !== 'searching') return
+  const minutes = Number(await getSetting('ops.orderAcceptMinutes')) || 5
+  const [next] = await candidates(order)
+  if (!next) {
+    const none = await MedicineOrder.findOneAndUpdate({ _id: orderId, status: 'searching' }, { status: 'no_vendor', $push: { timeline: { status: 'no_vendor', by: 'system' } } }, { returnDocument: 'after' })
+    if (none) await notify(none)
+    return
+  }
+  const expiresAt = new Date(Date.now() + minutes * 60000)
+  const offered = await MedicineOrder.findOneAndUpdate(
+    { _id: orderId, status: 'searching' },
+    {
+      status: 'new',
+      offer: { vendor: next.vendor.user, expiresAt },
+      $push: { offers: { vendor: next.vendor.user, distanceKm: next.km == null ? undefined : Math.round(next.km * 10) / 10, itemsInStock: next.have, offeredAt: new Date() } },
+    },
+    { returnDocument: 'after' }
+  )
+  if (!offered) return
+  emitToUser(String(next.vendor.user), 'vendor:order:new', await vendorView(offered))
+  push('vendor.new_order', next.vendor.user, { code: offered.code, items: offered.items.length, minutes }, { ref: { type: 'medicine', id: String(offered._id) }, dedupeKey: `vendor.new_order:${offered._id}:${next.vendor.user}` })
+  emitToOps('ops:order', orderOut(offered, 'admin'))
+  clearTimer(orderId)
+  timers.set(String(orderId), setTimeout(() => endOffer(orderId, next.vendor.user, 'timeout').catch(console.error), minutes * 60000 + 500))
+}
+
+/** Offer closed without acceptance — pass it on. */
+export async function endOffer(orderId, vendorId, response, reason = '') {
+  const o = await MedicineOrder.findOneAndUpdate(
+    { _id: orderId, status: 'new', 'offer.vendor': vendorId },
+    {
+      status: 'searching',
+      $unset: { offer: 1 },
+      $set: { 'offers.$[o].response': response, 'offers.$[o].reason': reason, 'offers.$[o].at': new Date() },
+    },
+    { arrayFilters: [{ 'o.vendor': vendorId, 'o.response': { $exists: false } }], returnDocument: 'after' }
+  )
+  if (!o) return false
+  clearTimer(orderId)
+  if (response === 'timeout') emitToUser(String(vendorId), 'vendor:order:gone', { id: String(orderId) })
+  await routeNext(orderId)
+  return true
+}
+
+/* -------------------------------------------------------------- vendor actions */
+
+async function vendorOrder(vendorId, orderId, statuses) {
+  const o = await MedicineOrder.findOne({ _id: orderId, $or: [{ vendor: vendorId }, { 'offer.vendor': vendorId }] })
+  if (!o) throw new ApiError(404, 'Order not found')
+  if (statuses && !statuses.includes(o.status)) throw new ApiError(409, 'This order has moved on — refresh', { code: 'STALE' })
+  return o
+}
+
+/**
+ * Applies a pharmacy's changes to the items: mark missing (with an optional
+ * substitute suggestion), lower the price or quantity, or add a catalogue
+ * medicine (e.g. read off a prescription) at the pharmacy's own price.
+ */
+async function applyEdits(o, edits = [], vendorId) {
+  let changed = false
+  const items = o.items.map((it) => {
+    const e = edits?.find((x) => x.medicine === it.medicine)
+    if (!e) return it.toObject()
+    const price = e.price != null ? Math.min(Number(e.price), it.mrp ?? Infinity) : it.price
+    const qty = e.qty != null ? Number(e.qty) : it.qty
+    if (Boolean(e.unavailable) !== it.unavailable || price !== it.price || qty !== it.qty || (e.substitute || '') !== (it.substitute || '')) changed = true
+    return { ...it.toObject(), price, qty, unavailable: Boolean(e.unavailable), substitute: e.substitute || '' }
+  })
+  const added = (edits || []).filter((e) => !e.unavailable && !o.items.some((it) => it.medicine === e.medicine))
+  if (added.length) {
+    const [meds, mine] = await Promise.all([
+      Medicine.find({ code: { $in: added.map((e) => e.medicine) }, active: true }).lean(),
+      VendorItem.find({ vendor: vendorId, medicine: { $in: added.map((e) => e.medicine) } }).lean(),
+    ])
+    for (const e of added) {
+      const m = meds.find((x) => x.code === e.medicine)
+      if (!m) throw ApiError.validation('Please correct the highlighted fields.', { items: `${e.medicine} isn’t in the catalogue` })
+      const own = mine.find((v) => v.medicine === m.code)?.price ?? m.price
+      items.push({ medicine: m.code, name: m.name, pack: m.pack, rx: m.rx, qty: Number(e.qty) || 1, mrp: m.mrp, price: Math.min(e.price ?? own, m.mrp), unavailable: false, substitute: '' })
+      changed = true
+    }
+  }
+  if (items.every((i) => i.unavailable)) throw ApiError.validation('Please correct the highlighted fields.', { items: 'If nothing is available, reject the order instead' })
+  return { items, changed }
+}
+
+/**
+ * While packing the pharmacy finds something missing: send the changed order
+ * back to the customer to approve (they approve → packing again).
+ */
+export async function requoteOrder(vendorId, orderId, { items: edits } = {}) {
+  const o = await vendorOrder(vendorId, orderId, ['packing'])
+  const { items, changed } = await applyEdits(o, edits, vendorId)
+  if (!changed) return o
+  const updated = await MedicineOrder.findOneAndUpdate(
+    { _id: orderId, vendor: vendorId, status: 'packing' },
+    { status: 'quote_sent', items, totals: await computeTotals(items), quoteSentAt: new Date(), $push: { timeline: { status: 'quote_sent', by: 'vendor', note: 'changed while packing' } } },
+    { returnDocument: 'after' }
+  )
+  if (!updated) throw new ApiError(409, 'This order has moved on — refresh', { code: 'STALE' })
+  await notify(updated)
+  return updated
+}
+
+/**
+ * Pharmacy accepts. If it changes anything (missing items, lower prices) or the
+ * order needs a prescription check, this becomes a quote the customer approves;
+ * otherwise packing starts.
+ */
+export async function acceptOrder(vendorId, orderId, { items: edits } = {}) {
+  const o = await vendorOrder(vendorId, orderId, ['new'])
+  if (!o.offer?.expiresAt || o.offer.expiresAt < new Date()) throw new ApiError(409, 'This order is no longer available.', { code: 'OFFER_GONE' })
+  const partner = await Partner.findOne({ user: vendorId, role: 'vendor' }).lean()
+  const user = await User.findById(vendorId).select('phone').lean()
+
+  const { items, changed } = await applyEdits(o, edits, vendorId)
+  const quote = changed || o.needsPrescription
+  const totals = await computeTotals(items)
+
+  const updated = await MedicineOrder.findOneAndUpdate(
+    { _id: orderId, status: 'new', 'offer.vendor': vendorId, 'offer.expiresAt': { $gt: new Date() } },
+    {
+      status: quote ? 'quote_sent' : 'packing',
+      vendor: vendorId,
+      vendorSnapshot: { name: partner?.displayName, area: partner?.area, phone: user?.phone },
+      items,
+      totals,
+      quoteSentAt: quote ? new Date() : undefined,
+      $unset: { offer: 1 },
+      $set: { 'offers.$[o].response': 'accepted', 'offers.$[o].at': new Date() },
+      $push: { timeline: { status: quote ? 'quote_sent' : 'packing', by: 'vendor' } },
+    },
+    { arrayFilters: [{ 'o.vendor': vendorId, 'o.response': { $exists: false } }], returnDocument: 'after' }
+  )
+  if (!updated) throw new ApiError(409, 'This order is no longer available.', { code: 'OFFER_GONE' })
+  clearTimer(orderId)
+  await notify(updated)
+  return updated
+}
+
+export async function rejectOrder(vendorId, orderId, reason) {
+  const ok = await endOffer(orderId, vendorId, 'rejected', reason)
+  if (!ok) throw new ApiError(409, 'This order is no longer available.', { code: 'OFFER_GONE' })
+}
+
+export async function markReady(vendorId, orderId) {
+  const o = await MedicineOrder.findOneAndUpdate(
+    { _id: orderId, vendor: vendorId, status: 'packing' },
+    { status: 'ready', readyAt: new Date(), $push: { timeline: { status: 'ready', by: 'vendor' } } },
+    { returnDocument: 'after' }
+  )
+  if (!o) throw new ApiError(409, 'Only orders being packed can be marked ready', { code: 'STALE' })
+  await notify(o)
+  return o
+}
+
+/** Delivered: earning into the ledger (commission on items; delivery fee stays with the pharmacy), stock reduced. */
+export async function markDelivered(vendorId, orderId, { cashCollected, otp } = {}) {
+  const current = await vendorOrder(vendorId, orderId, ['ready'])
+  if (current.deliveryOtp && String(otp || '') !== current.deliveryOtp) {
+    throw ApiError.validation('Please correct the highlighted fields.', { otp: 'That code doesn’t match. Ask the customer for the code in their app.' })
+  }
+  const cash = current.paymentMethod === 'cod' ? cashCollected !== false : false
+  const percent = await commissionPercent('medicine', vendorId)
+  const { commission } = split(current.totals.items, percent)
+  const o = await MedicineOrder.findOneAndUpdate(
+    { _id: orderId, vendor: vendorId, status: 'ready' },
+    {
+      status: 'delivered',
+      deliveredAt: new Date(),
+      cashCollected: cash,
+      'totals.commission': commission,
+      'totals.commissionPercent': percent,
+      'totals.vendorShare': current.totals.total - commission,
+      payment: current.payment?.status === 'paid' ? current.payment : { status: 'due' },
+      $push: { timeline: { status: 'delivered', by: 'vendor' } },
+    },
+    { returnDocument: 'after' }
+  )
+  if (!o) throw new ApiError(409, 'This order has moved on — refresh', { code: 'STALE' })
+  // Commission is on the medicines only; the delivery fee stays with the pharmacy.
+  await recordJobEarning({
+    user: vendorId,
+    role: 'vendor',
+    service: 'medicine',
+    bookingId: o._id,
+    bookingCode: o.code,
+    gross: o.totals.total,
+    percent,
+    commission,
+    cashCollected: cash,
+  })
+  for (const it of o.items.filter((i) => !i.unavailable)) {
+    await VendorItem.updateOne({ vendor: vendorId, medicine: it.medicine }, [{ $set: { stock: { $max: [0, { $subtract: ['$stock', it.qty] }] } } }], { updatePipeline: true })
+  }
+  if (cash) {
+    await recordCashPayment({ customerId: o.customer, service: 'medicine', bookingId: o._id, bookingCode: o.code, amount: o.totals.total })
+    return MedicineOrder.findById(o._id).then(async (x) => (await notify(x), x))
+  }
+  await notify(o)
+  return o
+}
+
+/* -------------------------------------------------------------- customer actions */
+
+export async function respondToQuote(customerId, orderId, accept) {
+  const o = await MedicineOrder.findOneAndUpdate(
+    { _id: orderId, customer: customerId, status: 'quote_sent' },
+    accept
+      ? { status: 'packing', $push: { timeline: { status: 'packing', by: 'customer', note: 'quote approved' } } }
+      : { status: 'cancelled', cancelledBy: 'customer', cancelReason: 'Quote declined', $push: { timeline: { status: 'cancelled', by: 'customer', note: 'quote declined' } } },
+    { returnDocument: 'after' }
+  )
+  if (!o) throw new ApiError(409, 'There is no quote waiting on this order', { code: 'NO_QUOTE' })
+  await notify(o)
+  return o
+}
+
+/** Customer: before packing. Admin: any active order. */
+export async function cancelOrder(orderId, { by, reason = '', customerId }) {
+  const allowed = by === 'customer' ? ['searching', 'new', 'quote_sent', 'no_vendor'] : [...MEDICINE_ACTIVE, 'no_vendor']
+  const filter = { _id: orderId, status: { $in: allowed } }
+  if (customerId) filter.customer = customerId
+  const before = await MedicineOrder.findOne(filter).select('offer vendor status').lean()
+  if (!before) {
+    if (!(await MedicineOrder.exists(customerId ? { _id: orderId, customer: customerId } : { _id: orderId }))) throw new ApiError(404, 'Order not found')
+    throw new ApiError(409, by === 'customer' ? 'The pharmacy is already packing this order — call support to change it.' : 'This order is already closed', { code: 'NOT_CANCELLABLE' })
+  }
+  const o = await MedicineOrder.findOneAndUpdate(
+    { _id: orderId, status: before.status },
+    { status: 'cancelled', cancelledBy: by, cancelReason: reason, $unset: { offer: 1 }, $push: { timeline: { status: 'cancelled', by, note: reason } } },
+    { returnDocument: 'after' }
+  )
+  if (!o) throw new ApiError(409, 'The order changed — refresh and try again', { code: 'STALE' })
+  clearTimer(orderId)
+  const vendor = before.vendor || before.offer?.vendor
+  if (vendor) emitToUser(String(vendor), 'vendor:order:gone', { id: String(orderId), reason })
+  await notify(o)
+  return o
+}
+
+/** Customer or admin: try again after no_vendor. */
+export async function retryOrder(orderId, filter = {}) {
+  const o = await MedicineOrder.findOneAndUpdate(
+    { _id: orderId, status: 'no_vendor', ...filter },
+    { status: 'searching', offers: [], $push: { timeline: { status: 'searching', by: filter.customer ? 'customer' : 'admin', note: 'retry' } } },
+    { returnDocument: 'after' }
+  )
+  if (!o) throw new ApiError(409, 'This order can’t be retried', { code: 'NOT_RETRYABLE' })
+  await routeNext(o._id)
+  return MedicineOrder.findById(o._id)
+}
+
+/** A pharmacy opened: give waiting orders another chance. */
+export async function offerWaitingOrders() {
+  const waiting = await MedicineOrder.find({ status: 'searching' }).select('_id').lean()
+  for (const o of waiting) await routeNext(o._id)
+}
+
+export async function recoverMedicine() {
+  const live = await MedicineOrder.find({ status: { $in: ['searching', 'new'] } }).lean()
+  for (const o of live) {
+    if (o.status === 'new' && o.offer?.expiresAt > new Date()) {
+      timers.set(String(o._id), setTimeout(() => endOffer(o._id, o.offer.vendor, 'timeout').catch(console.error), o.offer.expiresAt - Date.now() + 500))
+    } else if (o.status === 'new') await endOffer(o._id, o.offer.vendor, 'timeout')
+    else await routeNext(o._id)
+  }
+  if (live.length) console.log(`[medicine] recovered ${live.length} order(s)`)
+}

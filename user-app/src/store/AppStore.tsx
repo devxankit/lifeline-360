@@ -24,7 +24,7 @@ export type Booking = {
   meta: Record<string, any>;
 };
 
-export type Notice = { id: string; title: string; text: string; at: number; read: boolean; service?: ServiceKey };
+export type Notice = { id: string; title: string; text: string; at: number; read: boolean; service?: ServiceKey; ref?: { type: string; id: string } };
 
 export type Membership = { plan: 'monthly' | 'annual'; memberId: string; validTill: string; autoRenew: boolean; members: string[]; startedAt: number };
 
@@ -133,7 +133,11 @@ type Store = State & {
   updateBooking: (id: string, patch: Partial<Booking> | ((b: Booking) => Partial<Booking>)) => void;
   notify: (n: Omit<Notice, 'id' | 'at' | 'read'>) => void;
   markNoticesRead: () => void;
+  /** The server inbox replaces the phone's list (Phase 10). */
+  setNotices: (n: Notice[]) => void;
   activateMembership: (plan: 'monthly' | 'annual') => void;
+  /** The server's membership (Phase 9), or null. */
+  setMembership: (m: Membership | null) => void;
   updateMembership: (patch: Partial<Membership>) => void;
   setPref: (k: keyof State['prefs'], v: boolean) => void;
 };
@@ -220,6 +224,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       updateBooking: (id: string, patch: Partial<Booking> | ((b: Booking) => Partial<Booking>)) =>
         set((s) => ({ bookings: s.bookings.map((b) => (b.id === id ? { ...b, ...(typeof patch === 'function' ? patch(b) : patch) } : b)) })),
       notify,
+      setNotices: (n: Notice[]) => set(() => ({ notices: n.slice(0, 60) })),
       markNoticesRead: () => set((s) => ({ notices: s.notices.map((n) => ({ ...n, read: true })) })),
       activateMembership: (plan: 'monthly' | 'annual') =>
         set(() => {
@@ -236,6 +241,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
             },
           };
         }),
+      setMembership: (m: Membership | null) => set(() => ({ membership: m })),
       updateMembership: (patch: Partial<Membership>) => set((s) => ({ membership: s.membership ? { ...s.membership, ...patch } : null })),
       setPref: (k: keyof State['prefs'], v: boolean) => set((s) => ({ prefs: { ...s.prefs, [k]: v } })),
     }),

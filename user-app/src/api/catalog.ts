@@ -1,4 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
+import { useEffect, useState } from 'react';
 import * as C from '../data/catalog';
 import { api } from './client';
 import { API_URL } from './config';
@@ -189,9 +191,15 @@ function apply(s: Snapshot) {
   );
 }
 
+/** Screens subscribe so they re-render when a fresh catalogue arrives. */
+const listeners = new Set<() => void>();
+let catalogVersion = 0;
+
 function applySafely(s: Snapshot) {
   try {
     apply(s);
+    catalogVersion++;
+    listeners.forEach(fn => fn());
     return true;
   } catch (e) {
     console.warn('[catalog] could not apply catalogue', e);
@@ -250,4 +258,29 @@ export function catalogReady(timeoutMs = 4000): Promise<void> {
     timer = setTimeout(resolve, timeoutMs);
   });
   return Promise.race([loading, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Re-fetch the catalogue when the app returns to the foreground, so admin edits show up without a restart. */
+let lastRefresh = Date.now();
+export function refreshCatalog(minGapMs = 5_000) {
+  if (Date.now() - lastRefresh < minGapMs) return;
+  lastRefresh = Date.now();
+  loading = load();
+}
+AppState.addEventListener('change', (state) => {
+  if (state === 'active') refreshCatalog(30_000);
+});
+
+/** Re-fetches on mount and returns a number that changes whenever the catalogue does. */
+export function useCatalogVersion(): number {
+  const [v, setV] = useState(catalogVersion);
+  useEffect(() => {
+    const fn = () => setV(catalogVersion);
+    listeners.add(fn);
+    refreshCatalog();
+    return () => {
+      listeners.delete(fn);
+    };
+  }, []);
+  return v;
 }

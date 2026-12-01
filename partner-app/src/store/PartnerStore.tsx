@@ -1,7 +1,11 @@
-import React, { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { loadSession, setSessionExpiredHandler } from '../api/client';
-import { isoToDmy, type PartnerState as ServerKyc } from '../api/partner';
+import { errorText, isoToDmy, type PartnerState as ServerKyc } from '../api/partner';
+import { mergeCategories, vendorApi, type ItemEdit } from '../api/vendor';
+import { caretakerApi } from '../api/caretaker';
+import { meApi } from '../api/me';
 import {
   CARE_SERVICES,
   CARETAKER_PROFILE,
@@ -37,6 +41,7 @@ import {
   SlotKey,
   VendorOrder,
   VendorProfile,
+  WeeklySchedule,
 } from './types';
 
 export const PARTNER_STORAGE_KEY = '@lifeline360_partner_store_v2';
@@ -61,15 +66,15 @@ export function initialState(now: number): PartnerState {
     caretakerProfile: CARETAKER_PROFILE,
     documents: DOCUMENTS,
     isStoreOpen: true,
-    orders: seedOrders(now),
+    orders: [],
     catalogue: CATALOGUE,
     categories: CATEGORIES,
     isAvailable: true,
-    bookings: seedBookings(now),
+    bookings: [],
     schedule: SCHEDULE,
     leaveDates: [],
     services: CARE_SERVICES,
-    reviews: seedReviews(now),
+    reviews: [],
     ledger: seedLedger(now),
     notifications: [],
     settings: { alertVibration: true, keepAwake: true, orderAcceptMinutes: 3 },
@@ -153,7 +158,10 @@ export type Action =
   | { type: 'TOGGLE_PACKED'; id: string; medId: string }
   | { type: 'SET_UNAVAILABLE'; id: string; medId: string; unavailable: boolean; substitute?: string }
   | { type: 'MARK_READY'; id: string; now: number }
-  | { type: 'HANDOVER'; id: string; now: number }
+  | { type: 'HANDOVER'; id: string; now: number; otp?: string }
+  /** Pharmacy data from the server (Phase 7). */
+  | { type: 'VENDOR_SYNC'; orders?: VendorOrder[]; catalogue?: Medicine[]; categories?: { id: string; label: string }[]; open?: boolean }
+  | { type: 'VENDOR_ORDER'; order: VendorOrder }
   | { type: 'UPSERT_MEDICINE'; medicine: Medicine }
   | { type: 'SET_IN_STOCK'; id: string; inStock: boolean }
   | { type: 'ADD_CATEGORY'; label: string; now: number }
@@ -163,10 +171,15 @@ export type Action =
   | { type: 'ACCEPT_BOOKING'; id: string }
   | { type: 'DECLINE_BOOKING'; id: string; reason: string }
   | { type: 'START_TRAVEL'; id: string }
-  | { type: 'CHECK_IN'; id: string; distanceM: number; now: number }
+  | { type: 'CHECK_IN'; id: string; distanceM: number; now: number; location?: { lat: number; lng: number } | null }
   | { type: 'TOGGLE_TASK'; id: string; taskId: string; now: number }
   | { type: 'SET_NOTES'; id: string; notes: string }
-  | { type: 'COMPLETE_BOOKING'; id: string; now: number }
+  | { type: 'COMPLETE_BOOKING'; id: string; now: number; otp?: string; cashCollected?: boolean }
+  /** Caretaker data from the server (Phase 8). */
+  | { type: 'CARETAKER_SYNC'; bookings?: Booking[]; available?: boolean; schedule?: Partial<WeeklySchedule>; leaveDates?: string[]; services?: string[] }
+  | { type: 'CARETAKER_BOOKING'; booking: Booking }
+  /** The server inbox (Phase 10) replaces the phone's list. */
+  | { type: 'NOTIFICATIONS_SYNC'; items: AppNotification[] }
   | { type: 'TOGGLE_SLOT'; day: DayKey; slot: SlotKey }
   | { type: 'TOGGLE_LEAVE'; date: string }
   | { type: 'UPDATE_SERVICE'; id: string; enabled?: boolean; rate?: number }
@@ -344,7 +357,48 @@ export function reducer(s: PartnerState, a: Action): PartnerState {
         bookings: s.bookings.map((b) => (b.id === a.id ? { ...b, seen: true } : b)),
       };
 
+    case 'NOTIFICATIONS_SYNC':
+      return { ...s, notifications: a.items.slice(0, 60) };
+    /* --------------------------------------------------------- Caretaker sync */
+    case 'CARETAKER_SYNC': {
+      let next = s;
+      if (a.bookings) {
+        const server = a.bookings.map((b) => ({ ...b, seen: b.seen || Boolean(s.bookings.find((x) => x.id === b.id)?.seen) }));
+        const history = s.bookings.filter((b) => /^[a-f\d]{24}$/i.test(b.id) && !server.some((x) => x.id === b.id)).map((b) => (b.status === 'completed' || b.status === 'declined' ? b : { ...b, status: 'declined' as const, declineReason: b.declineReason || 'Passed to another caretaker', seen: true }));
+        const bookings = [...server, ...history].slice(0, 150);
+        const reviews = bookings
+          .filter((b) => b.rating)
+          .map((b) => ({ id: `r-${b.id}`, name: b.familyName, stars: b.rating!, text: b.ratingText || '', at: b.completedAt ?? b.startAt, service: b.serviceName }));
+        next = { ...next, bookings, reviews };
+      }
+      if (a.available != null) next = { ...next, isAvailable: a.available };
+      if (a.schedule) next = { ...next, schedule: { ...next.schedule, ...a.schedule } };
+      if (a.leaveDates) next = { ...next, leaveDates: a.leaveDates };
+      if (a.services && a.services.length) next = { ...next, services: next.services.map((x) => ({ ...x, enabled: a.services!.includes(x.id) })) };
+      return next;
+    }
+    case 'CARETAKER_BOOKING':
+      return s.bookings.some((b) => b.id === a.booking.id)
+        ? mapBooking(s, a.booking.id, (b) => ({ ...a.booking, seen: true, notes: b.status === 'in_progress' && a.booking.status === 'in_progress' ? b.notes : a.booking.notes }))
+        : { ...s, bookings: [a.booking, ...s.bookings] };
     /* ------------------------------------------------------------ Vendor */
+    case 'VENDOR_SYNC': {
+      let next = s;
+      if (a.orders) {
+        const server = a.orders.map((o) => keepLocal(s.orders.find((x) => x.id === o.id), o));
+        // Keep our own rejected/missed history (the server stops listing orders passed on).
+        const history = s.orders.filter((o) => /^[a-f\d]{24}$/i.test(o.id) && !server.some((x) => x.id === o.id)).map((o) => (o.status === 'rejected' || o.status === 'completed' ? o : { ...o, status: 'rejected' as const, rejectReason: o.rejectReason || 'Passed to another pharmacy', seen: true }));
+        next = { ...next, orders: [...server, ...history].slice(0, 150) };
+      }
+      if (a.catalogue) next = { ...next, catalogue: a.catalogue };
+      if (a.categories) next = { ...next, categories: mergeCategories(s.categories, a.categories) };
+      if (a.open != null) next = { ...next, isStoreOpen: a.open };
+      return next;
+    }
+    case 'VENDOR_ORDER':
+      return s.orders.some((o) => o.id === a.order.id)
+        ? mapOrder(s, a.order.id, (o) => keepLocal(o, a.order))
+        : { ...s, orders: [a.order, ...s.orders] };
     case 'ACCEPT_ORDER':
       return mapOrder(s, a.id, (o) => (o.status === 'new' && !o.prescription ? { ...o, status: 'packing', seen: true } : o));
     case 'REJECT_ORDER':
@@ -378,7 +432,7 @@ export function reducer(s: PartnerState, a: Action): PartnerState {
     }
     case 'HANDOVER': {
       const order = s.orders.find((o) => o.id === a.id);
-      if (!order || order.status !== 'ready' || !order.rider) return s;
+      if (!order || order.status !== 'ready' || !order.rider || /^[a-f\d]{24}$/i.test(order.id)) return s;
       const gross = orderTotal(order);
       const commission = Math.round(gross * COMMISSION.vendor);
       const next = mapOrder(s, a.id, (o) => ({ ...o, status: 'completed', completedAt: a.now }));
@@ -434,7 +488,7 @@ export function reducer(s: PartnerState, a: Action): PartnerState {
       return mapBooking(s, a.id, (b) => ({ ...b, notes: a.notes }));
     case 'COMPLETE_BOOKING': {
       const b = s.bookings.find((x) => x.id === a.id);
-      if (!b || b.status !== 'in_progress') return s;
+      if (!b || b.status !== 'in_progress' || /^[a-f\d]{24}$/i.test(b.id)) return s;
       const gross = bookingGross(b.payout);
       const next = mapBooking(s, a.id, (x) => ({ ...x, status: 'completed', completedAt: a.now }));
       return addLedger(next, 'caretaker', {
@@ -499,7 +553,7 @@ export function tick(s: PartnerState, now: number, rand: number): PartnerState {
     next = fn(next);
   };
 
-  for (const o of s.orders) {
+  for (const o of s.session.role === 'vendor' ? [] : s.orders) {
     if (o.status === 'new' && now > o.acceptBy) {
       edit((x) => ({
         ...mapOrder(x, o.id, (y) => ({ ...y, status: 'rejected', rejectReason: 'Not accepted in time', seen: true, completedAt: now })),
@@ -519,7 +573,7 @@ export function tick(s: PartnerState, now: number, rand: number): PartnerState {
     }
   }
 
-  for (const b of s.bookings) {
+  for (const b of s.session.role === 'caretaker' ? [] : s.bookings) {
     if (b.status === 'requested' && now > b.respondBy) {
       edit((x) => mapBooking(x, b.id, (y) => ({ ...y, status: 'declined', declineReason: 'Request expired', seen: true })));
     } else if (b.status === 'completed' && b.rating == null && b.completedAt && now >= b.completedAt + DEMO.ratingAfter) {
@@ -537,7 +591,8 @@ export function tick(s: PartnerState, now: number, rand: number): PartnerState {
 
   // New arrivals: one pending order or request at a time, only while open/available.
   const { role, kycStatus } = s.session;
-  if (kycStatus === 'approved' && role) {
+  // Pharmacy orders come from the server (Phase 7); only caretaker requests are still simulated.
+  if (kycStatus === 'approved' && role && simulatedRole(role)) {
     const live = role === 'vendor' ? s.isStoreOpen : s.isAvailable;
     const pending = role === 'vendor' ? next.orders.some((o) => o.status === 'new') : next.bookings.some((b) => b.status === 'requested');
     if (live && !pending) {
@@ -580,12 +635,48 @@ export function tick(s: PartnerState, now: number, rand: number): PartnerState {
 type Ctx = PartnerState & {
   hydrated: boolean;
   dispatch: React.Dispatch<Action>;
+  /** Same as dispatch, but returns the server call so a screen can await it and show errors. */
+  run: (a: Action) => Promise<void>;
 };
+
+/** Both roles now get real work from the server (Phases 7–8); nothing is simulated. */
+const simulatedRole = (_r: PartnerRole): boolean => false;
 
 const PartnerContext = createContext<Ctx | null>(null);
 
+/** Server order, keeping what the pharmacy is doing on this phone (packing ticks, items marked missing). */
+function keepLocal(local: VendorOrder | undefined, server: VendorOrder): VendorOrder {
+  if (!local) return server;
+  const packing = local.status === 'packing' && server.status === 'packing';
+  return {
+    ...server,
+    seen: local.seen || server.seen,
+    items: packing
+      ? server.items.map((i) => {
+          const l = local.items.find((x) => x.medId === i.medId);
+          return l ? { ...i, packed: l.packed, unavailable: l.unavailable || i.unavailable, substitute: l.substitute ?? i.substitute } : i;
+        })
+      : server.items,
+  };
+}
+
+/** What changed between the order the customer placed and the pharmacy's version of it. */
+function itemEdits(before: OrderItem[], after: OrderItem[]): ItemEdit[] {
+  const edits: ItemEdit[] = [];
+  for (const b of before) {
+    const a = after.find((x) => x.medId === b.medId);
+    if (!a || a.unavailable) edits.push({ medicine: b.medId, unavailable: true, substitute: a?.substitute });
+    else if (a.qty !== b.qty || a.price !== b.price) edits.push({ medicine: b.medId, qty: a.qty, price: a.price });
+  }
+  for (const a of after) if (!a.unavailable && !before.some((b) => b.medId === a.medId)) edits.push({ medicine: a.medId, qty: a.qty, price: a.price });
+  return edits;
+}
+
 export function PartnerStoreProvider({ children }: { children: React.ReactNode }) {
-  const [state, dispatch] = useReducer(reducer, undefined, () => initialState(Date.now()));
+  const [state, localDispatch] = useReducer(reducer, undefined, () => initialState(Date.now()));
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const dispatch = localDispatch;
   const [hydrated, setHydrated] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -620,7 +711,195 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
     return () => clearInterval(id);
   }, [hydrated]);
 
-  const value = useMemo(() => ({ ...state, hydrated, dispatch }), [state, hydrated]);
+  const isVendor = state.session.isLoggedIn && state.session.role === 'vendor';
+  const vendorLive = isVendor && state.session.kycStatus === 'approved';
+
+  const isCaretaker = state.session.isLoggedIn && state.session.role === 'caretaker';
+  const caretakerLive = isCaretaker && state.session.kycStatus === 'approved';
+  const syncBookings = useCallback(() => caretakerApi.bookings().then((bookings) => localDispatch({ type: 'CARETAKER_SYNC', bookings })).catch(() => undefined), []);
+
+  // Caretaker: switch, schedule, leave and services once; bookings every 10 s.
+  useEffect(() => {
+    if (!hydrated || !isCaretaker) return;
+    caretakerApi
+      .state()
+      .then((st) => localDispatch({ type: 'CARETAKER_SYNC', available: st.available, schedule: st.schedule, leaveDates: st.leaveDates, services: st.services }))
+      .catch(() => undefined);
+    if (!caretakerLive) return;
+    syncBookings();
+    const id = setInterval(syncBookings, 10000);
+    return () => clearInterval(id);
+  }, [hydrated, isCaretaker, caretakerLive, syncBookings]);
+
+  // Inbox: every minute while signed in (push notifications arrive as well once Firebase is set up).
+  const signedIn = state.session.isLoggedIn;
+  useEffect(() => {
+    if (!hydrated || !signedIn) return;
+    const pull = () =>
+      meApi
+        .notifications()
+        .then((r) => localDispatch({ type: 'NOTIFICATIONS_SYNC', items: r.data.map((n) => ({ id: n.id, title: n.title, text: n.body, at: Date.parse(n.createdAt), read: n.read, role: 'all' as const })) }))
+        .catch(() => undefined);
+    pull();
+    const id = setInterval(pull, 60000);
+    return () => clearInterval(id);
+  }, [hydrated, signedIn]);
+
+  const syncOrders = useCallback(() => vendorApi.orders().then((orders) => localDispatch({ type: 'VENDOR_SYNC', orders })).catch(() => undefined), []);
+
+  // Pharmacy: catalogue + store status once, orders every 8 s (push notifications come later).
+  useEffect(() => {
+    if (!hydrated || !isVendor) return;
+    vendorApi.catalogue().then((c) => localDispatch({ type: 'VENDOR_SYNC', catalogue: c.items, categories: c.categories })).catch(() => undefined);
+    if (!vendorLive) return;
+    vendorApi.store().then((st) => localDispatch({ type: 'VENDOR_SYNC', open: st.open })).catch(() => undefined);
+    syncOrders();
+    const id = setInterval(syncOrders, 8000);
+    return () => clearInterval(id);
+  }, [hydrated, isVendor, vendorLive, syncOrders]);
+
+  /** Caretaker actions go to the server; COMPLETE_BOOKING and CHECK_IN rethrow so the screen can show the error. */
+  const caretakerAction = useCallback(
+    async (a: Action): Promise<void> => {
+      const s = stateRef.current;
+      const put = (b: Booking) => localDispatch({ type: 'CARETAKER_BOOKING', booking: b });
+      try {
+        switch (a.type) {
+          case 'SET_AVAILABLE':
+            localDispatch(a);
+            localDispatch({ type: 'CARETAKER_SYNC', available: (await caretakerApi.setAvailable(a.available)).available });
+            return;
+          case 'ACCEPT_BOOKING':
+            put(await caretakerApi.accept(a.id));
+            return;
+          case 'DECLINE_BOOKING':
+            localDispatch(a);
+            await caretakerApi.decline(a.id, a.reason);
+            return;
+          case 'START_TRAVEL':
+            put(await caretakerApi.travel(a.id));
+            return;
+          case 'CHECK_IN':
+            put(await caretakerApi.checkIn(a.id, a.location));
+            return;
+          case 'TOGGLE_TASK': {
+            const t = s.bookings.find((b) => b.id === a.id)?.tasks.find((x) => x.id === a.taskId);
+            localDispatch(a);
+            put(await caretakerApi.shift(a.id, { taskId: a.taskId, done: !t?.done }));
+            return;
+          }
+          case 'SET_NOTES':
+            localDispatch(a);
+            await caretakerApi.shift(a.id, { notes: a.notes });
+            return;
+          case 'COMPLETE_BOOKING':
+            put(await caretakerApi.complete(a.id, a.otp ?? '', a.cashCollected));
+            return;
+          case 'TOGGLE_SLOT':
+          case 'TOGGLE_LEAVE': {
+            const next = reducer(s, a);
+            localDispatch(a);
+            await caretakerApi.setAvailability(a.type === 'TOGGLE_SLOT' ? { schedule: next.schedule } : { leaveDates: next.leaveDates });
+            return;
+          }
+          case 'UPDATE_SERVICE': {
+            const next = reducer(s, a);
+            localDispatch(a);
+            if (a.enabled != null) await caretakerApi.setAvailability({ services: next.services.filter((x) => x.enabled).map((x) => x.id) });
+            return;
+          }
+          default:
+            localDispatch(a);
+        }
+      } catch (e) {
+        if (a.type === 'COMPLETE_BOOKING' || a.type === 'CHECK_IN') throw e;
+        Alert.alert('Couldn’t update', errorText(e));
+        syncBookings();
+        caretakerApi
+          .state()
+          .then((st) => localDispatch({ type: 'CARETAKER_SYNC', available: st.available, schedule: st.schedule, leaveDates: st.leaveDates, services: st.services }))
+          .catch(() => undefined);
+      }
+    },
+    [syncBookings],
+  );
+
+  /**
+   * Pharmacy actions go to the server; the local reducer updates the screen at once
+   * and the server's answer replaces it. HANDOVER rethrows so the screen can show the error.
+   */
+  const serverDispatch = useCallback(
+    async (a: Action): Promise<void> => {
+      const s = stateRef.current;
+      const vendor = s.session.isLoggedIn && s.session.role === 'vendor';
+      if (a.type === 'READ_NOTIFICATIONS' && s.session.isLoggedIn) meApi.markRead().catch(() => undefined);
+      if (s.session.isLoggedIn && s.session.role === 'caretaker') return caretakerAction(a);
+      if (!vendor) return localDispatch(a);
+      const order = 'id' in a ? s.orders.find((o) => o.id === a.id) : undefined;
+      const put = (o: VendorOrder) => localDispatch({ type: 'VENDOR_ORDER', order: o });
+      try {
+        switch (a.type) {
+          case 'SET_OPEN':
+            localDispatch(a);
+            localDispatch({ type: 'VENDOR_SYNC', open: (await vendorApi.setStore(a.open)).open });
+            return;
+          case 'ACCEPT_ORDER':
+            put(await vendorApi.accept(a.id));
+            return;
+          case 'SEND_QUOTE':
+            if (!order) return;
+            put(await vendorApi.accept(a.id, itemEdits(order.items, a.items)));
+            return;
+          case 'REJECT_ORDER':
+            localDispatch(a);
+            await vendorApi.reject(a.id, a.reason);
+            return;
+          case 'MARK_READY': {
+            if (!order) return;
+            const missing = order.items.filter((i) => i.unavailable).map((i) => ({ medicine: i.medId, unavailable: true, substitute: i.substitute }));
+            if (missing.length) {
+              const o = await vendorApi.requote(a.id, missing);
+              put(o);
+              if (o.status === 'quote_sent') {
+                Alert.alert('Sent to the customer', 'Some items are missing, so the customer has to approve the new total before you hand it over.');
+                return;
+              }
+            }
+            put(await vendorApi.ready(a.id));
+            return;
+          }
+          case 'HANDOVER':
+            put(await vendorApi.delivered(a.id, a.otp ?? ''));
+            return;
+          case 'UPSERT_MEDICINE': {
+            const m = a.medicine;
+            localDispatch(a);
+            const saved = await vendorApi.updateItem(m.id, { price: m.price, stock: m.stock, lowStockAt: m.lowStockAt, inStock: m.inStock });
+            localDispatch({ type: 'UPSERT_MEDICINE', medicine: { ...m, ...saved } });
+            return;
+          }
+          case 'SET_IN_STOCK': {
+            const m = s.catalogue.find((x) => x.id === a.id);
+            localDispatch(a);
+            if (m) await vendorApi.updateItem(m.id, { price: m.price, stock: m.stock, lowStockAt: m.lowStockAt, inStock: a.inStock });
+            return;
+          }
+          default:
+            localDispatch(a);
+        }
+      } catch (e) {
+        if (a.type === 'HANDOVER') throw e;
+        Alert.alert('Couldn’t update', errorText(e));
+        syncOrders();
+        if (a.type === 'UPSERT_MEDICINE' || a.type === 'SET_IN_STOCK') {
+          vendorApi.catalogue().then((c) => localDispatch({ type: 'VENDOR_SYNC', catalogue: c.items })).catch(() => undefined);
+        }
+      }
+    },
+    [syncOrders, caretakerAction],
+  );
+
+  const value = useMemo(() => ({ ...state, hydrated, dispatch: serverDispatch as unknown as React.Dispatch<Action>, run: serverDispatch }), [state, hydrated, serverDispatch]);
   return <PartnerContext.Provider value={value}>{children}</PartnerContext.Provider>;
 }
 

@@ -48,8 +48,8 @@ export const NAV_GROUPS = [
       { to: 'drivers', label: 'Drivers & fleet', icon: Ambulance, permission: 'drivers.view' },
       { to: 'vendors', label: 'Medicine vendors', icon: Pill, permission: 'vendors.view' },
       { to: 'caretakers', label: 'Nurses & caretakers', icon: HeartHandshake, permission: 'caretakers.view' },
-      { to: 'labs', label: 'Laboratories', icon: FlaskConical, permission: 'labs.view', phase: 9 },
-      { to: 'blood-banks', label: 'Blood banks', icon: Droplet, permission: 'bloodBanks.view', phase: 9 },
+      { to: 'labs', label: 'Laboratories', icon: FlaskConical, permission: 'labs.view' },
+      { to: 'blood-banks', label: 'Blood banks', icon: Droplet, permission: 'bloodBanks.view' },
       { to: 'kyc', label: 'KYC queue', icon: FileCheck2, permission: 'kyc.view' },
     ],
   },
@@ -66,9 +66,9 @@ export const NAV_GROUPS = [
   {
     label: 'Money',
     items: [
-      { to: 'pricing', label: 'Pricing & commission', icon: HandCoins, permission: 'pricing.view', phase: 6 },
-      { to: 'payments', label: 'Payments & payouts', icon: Wallet, permission: 'payments.view', phase: 6 },
-      { to: 'offers', label: 'Offers & coupons', icon: BadgePercent, permission: 'offers.view', phase: 6 },
+      { to: 'pricing', label: 'Pricing & commission', icon: HandCoins, permission: 'pricing.view' },
+      { to: 'payments', label: 'Payments & payouts', icon: Wallet, permission: 'payments.view' },
+      { to: 'offers', label: 'Offers & coupons', icon: BadgePercent, permission: 'offers.view' },
     ],
   },
   {
@@ -77,9 +77,9 @@ export const NAV_GROUPS = [
       { to: 'website', label: 'Website CMS', icon: Globe, permission: 'content.view' },
       { to: 'app-content', label: 'App content', icon: Smartphone, permission: 'content.view' },
       { to: 'enquiries', label: 'Enquiries & leads', icon: Inbox, permission: 'enquiries.view' },
-      { to: 'notifications', label: 'Notifications', icon: Bell, permission: 'notifications.view', phase: 10 },
-      { to: 'support', label: 'Support & reviews', icon: LifeBuoy, permission: 'support.view', phase: 10 },
-      { to: 'reports', label: 'Reports', icon: BarChart3, permission: 'reports.view', phase: 10 },
+      { to: 'notifications', label: 'Notifications', icon: Bell, permission: 'notifications.view' },
+      { to: 'support', label: 'Support', icon: LifeBuoy, permission: 'support.view' },
+      { to: 'reports', label: 'Reports', icon: BarChart3, permission: 'reports.view' },
     ],
   },
   {
@@ -92,5 +92,8 @@ export const NAV_GROUPS = [
     ],
   },
 ]
+
+/** Where someone lands after signing in: partner staff go straight to their own panel. */
+export const homePath = (admin) => (admin?.scope?.kind === 'lab' ? '/admin/labs' : admin?.scope?.kind === 'blood_bank' ? '/admin/blood-banks' : '/admin/dashboard')
 
 export const PLACEHOLDER_SECTIONS = NAV_GROUPS.flatMap((g) => g.items).filter((item) => item.phase)

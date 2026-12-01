@@ -1,6 +1,7 @@
 import multer from 'multer'
 import { env, isProduction } from '../config/env.js'
 import { ApiError } from '../utils/ApiError.js'
+import { captureError } from '../config/monitoring.js'
 
 /**
  * Centralised error handler — keep this as the LAST middleware registered in
@@ -61,6 +62,7 @@ export function errorHandler(err, req, res, next) {
   // leak internals to the client in production.
   if (statusCode >= 500) {
     console.error('[error]', err)
+    captureError(err, req)
   }
 
   res.status(statusCode).json({

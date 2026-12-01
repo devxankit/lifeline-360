@@ -50,7 +50,17 @@ const ambulanceBookingSchema = new Schema(
       min: Number,
       max: Number,
       final: Number,
+      commission: Number,
+      commissionPercent: Number,
       driverShare: Number,
+    },
+    /** Set once the customer pays (online or cash to the driver) — Phase 6. */
+    payment: {
+      status: { type: String, enum: ['due', 'paid'] },
+      method: { type: String, enum: ['online', 'cash'] },
+      paymentId: { type: Schema.Types.ObjectId, ref: 'Payment' },
+      amount: Number,
+      discount: Number,
     },
     driver: { type: Schema.Types.ObjectId, ref: 'User' },
     driverPartner: { type: Schema.Types.ObjectId, ref: 'Partner' },

@@ -57,6 +57,8 @@ export const PROFILE_SCHEMAS = {
       opensAt: time.default('09:00'),
       closesAt: time.default('21:00'),
       deliveryRadiusKm: z.coerce.number().min(1, 'At least 1 km').max(50, 'At most 50 km').default(5),
+      /** Shop position (from the phone's GPS at the counter) — used to route nearby orders. */
+      location: z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) }).optional(),
     }),
   }),
   caretaker: z.object({
@@ -70,6 +72,10 @@ export const PROFILE_SCHEMAS = {
       languages: list(10),
       skills: list(30),
       bio: text(1000),
+      /** Nursing service codes offered (empty = all). */
+      services: list(30),
+      /** Home base, from the phone's GPS — used to offer nearby bookings. */
+      location: z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) }).optional(),
     }),
   }),
 }

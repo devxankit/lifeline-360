@@ -3,13 +3,21 @@ import { Alert, Animated, Easing, Modal, Pressable, ScrollView, StatusBar, View 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Check, ChevronDown, LocateFixed, MessageSquare, Phone, Share2, ShieldCheck, Star, XCircle } from 'lucide-react-native';
 import T from '../components/T';
-import { AppBar, Button, Chip, RadioDot } from '../components/ui';
+import { AppBar, Button, Chip, Field, RadioDot } from '../components/ui';
 import { DesignedMap } from '../components/brand';
 import { colors, radius, shadow } from '../theme';
 import { ambulanceTypes, hospitals } from '../data/catalog';
 import { useStore } from '../store/AppStore';
 import { ambulanceApi, currentLocation, followBooking, rupees, type AmbulanceBooking, type DriverPosition, type LatLng, type TypeEstimate } from '../api/ambulance';
 import { ApiError } from '../api/client';
+import { payForBooking, paymentsApi, type Quote } from '../api/payments';
+import { useCatalogVersion } from '../api/catalog';
+
+/** First field error, or the message. */
+const errorText = (e: unknown) => {
+  const err = e as ApiError;
+  return err?.fieldErrors ? Object.values(err.fieldErrors)[0] : err?.message || 'Something went wrong.';
+};
 
 /** Status label shown in the Bookings tab. */
 const STATUS_LABEL: Record<AmbulanceBooking['status'], string> = {
@@ -37,6 +45,7 @@ function useSyncLocal() {
 /* ------------------------------------------------------------------ Book */
 
 export function AmbulanceBookScreen({ navigation }: any) {
+  const catalogVersion = useCatalogVersion();
   const insets = useSafeAreaInsets();
   const { addresses, addressId, addBooking, notify, bookings } = useStore();
   const addr = addresses.find((a) => a.id === addressId) ?? addresses[0];
@@ -430,19 +439,55 @@ function Action({ label, icon, onPress }: { label: string; icon: React.ReactNode
 
 export function TripCompleteScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
-  const { bookings, updateBooking } = useStore();
+  const { bookings, updateBooking, user } = useStore();
   const local = bookings.find((x) => x.id === route.params.id);
   const serverId: string | undefined = local?.meta?.serverId;
   const [b, setB] = useState<AmbulanceBooking | null>(null);
   const [stars, setStars] = useState(0);
-  const [paid, setPaid] = useState(false);
+  const [coupon, setCoupon] = useState('');
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [couponError, setCouponError] = useState('');
+  const [paying, setPaying] = useState(false);
 
-  useEffect(() => {
+  const load = () => {
     if (serverId) ambulanceApi.get(serverId).then(setB).catch(() => {});
-  }, [serverId]);
+  };
+  useEffect(load, [serverId]);
+
+  const paid = b?.payment?.status === 'paid';
+  const paidCash = paid && b?.payment?.method === 'cash';
+
+  const applyCoupon = async () => {
+    if (!serverId) return;
+    setCouponError('');
+    try {
+      setQuote(await paymentsApi.quote('ambulance', serverId, coupon.trim()));
+    } catch (e) {
+      setQuote(null);
+      setCouponError(errorText(e));
+    }
+  };
+
+  const pay = async () => {
+    if (!serverId) return;
+    setPaying(true);
+    try {
+      const done = await payForBooking('ambulance', serverId, { couponCode: quote?.couponCode ?? undefined, phone: user?.phone, email: user?.email, name: user?.name });
+      if (done) {
+        const fresh = await ambulanceApi.get(serverId);
+        setB(fresh);
+        updateBooking(local!.id, { amount: fresh.payment?.amount ?? fresh.fare?.final ?? null, meta: { ...local!.meta, method: 'online' } });
+      }
+    } catch (e) {
+      Alert.alert('Payment not completed', errorText(e));
+    } finally {
+      setPaying(false);
+    }
+  };
 
   if (!local) return null;
   const fare = b?.fare?.final ?? b?.fare?.estimate ?? 0;
+  const due = quote?.amount ?? fare;
   const hospitalName = b?.hospital?.name ?? 'the hospital';
 
   return (
@@ -460,10 +505,21 @@ export function TripCompleteScreen({ navigation, route }: any) {
           <T w="bold" size={15} style={{ marginBottom: 4 }}>Fare</T>
           <Row l={b?.ambulanceTypeName ?? 'Ambulance'} r={rupees(fare)} />
           {b?.distanceKm != null ? <Row l="Distance (straight line)" r={`${b.distanceKm} km`} /> : null}
+          {quote?.discount ? <Row l={`Coupon ${quote.couponCode}`} r={`− ${rupees(quote.discount)}`} /> : null}
+          {paid && b?.payment?.discount ? <Row l="Coupon discount" r={`− ${rupees(b.payment.discount)}`} /> : null}
           <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 6 }} />
-          <Row l={paid ? 'Paid by UPI' : 'Amount due'} r={rupees(fare)} bold />
-          {/* Online payment arrives in Phase 6 — until then this only records the choice on the phone. */}
-          {!paid ? <Button title={`Pay ${rupees(fare)} by UPI`} disabled={!b} style={{ marginTop: 8 }} onPress={() => { setPaid(true); updateBooking(local.id, { amount: fare, meta: { ...local.meta, method: 'upi' } }); }} /> : null}
+          <Row l={paidCash ? 'Paid in cash to the driver' : paid ? 'Paid online' : 'Amount due'} r={rupees(paid ? b?.payment?.amount ?? fare : due)} bold />
+          {!paid && b ? (
+            <>
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start', marginTop: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <Field label="Coupon code (optional)" value={coupon} onChangeText={(t) => { setCoupon(t.toUpperCase()); setCouponError(''); setQuote(null); }} autoCapitalize="characters" error={couponError || undefined} />
+                </View>
+                <Button title="Apply" variant="ghost" disabled={!coupon.trim()} style={{ marginTop: 22 }} onPress={applyCoupon} />
+              </View>
+              <Button title={`Pay ${rupees(due)}`} loading={paying} style={{ marginTop: 4 }} onPress={pay} />
+            </>
+          ) : null}
         </View>
         <View style={{ backgroundColor: colors.white, borderRadius: radius.lg, padding: 16, borderWidth: 1, borderColor: colors.line, alignItems: 'center', gap: 10 }}>
           <T w="bold" size={15}>Rate {b?.driver?.name ?? 'your driver'}</T>
@@ -476,7 +532,7 @@ export function TripCompleteScreen({ navigation, route }: any) {
           </View>
           {stars ? <T size={13} color={colors.green} w="semibold">Thanks for your feedback</T> : null}
         </View>
-        <Button title="Done" disabled={!paid} onPress={() => navigation.reset({ index: 0, routes: [{ name: 'Main' }] })} />
+        <Button title={paid ? 'Done' : 'Pay later'} variant={paid ? 'primary' : 'ghost'} onPress={() => navigation.reset({ index: 0, routes: [{ name: 'Main' }] })} />
       </ScrollView>
     </View>
   );

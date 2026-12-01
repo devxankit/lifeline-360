@@ -301,7 +301,8 @@ export function OrderDetailScreen() {
 
   const accepted = !['new', 'rejected'].includes(order.status);
   const total = orderTotal(order);
-  const commission = Math.round(total * COMMISSION.vendor);
+  const commission = order.serverCommission ?? Math.round(total * COMMISSION.vendor);
+  const commissionPct = order.serverCommissionPercent ?? COMMISSION.vendor * 100;
   const call = (name: string, label: string) => nav.navigate('MaskedCall', { name, label });
 
   return (
@@ -386,7 +387,7 @@ export function OrderDetailScreen() {
             <InfoRow label="Order total" value={rupees(total)} bold />
             {order.status === 'completed' ? (
               <>
-                <InfoRow label={`Lifeline commission (${COMMISSION.vendor * 100}%)`} value={`− ${rupees(commission)}`} />
+                <InfoRow label={`Lifeline commission (${commissionPct}% of medicines)`} value={`− ${rupees(commission)}`} />
                 <InfoRow label="You earn" value={rupees(total - commission)} bold />
               </>
             ) : null}
@@ -409,9 +410,8 @@ export function OrderDetailScreen() {
               </View>
             ) : (
               <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <ActivityIndicator size="small" color={colors.sky} />
-                <T size={13} color={colors.ink2}>
-                  Finding a rider near you…
+                <T size={13} color={colors.ink2} style={{ flex: 1 }} lh={18}>
+                  {order.status === 'completed' ? `Delivered at ${formatTime(order.completedAt ?? now)}` : 'Deliver with your own staff. Ask the customer for their delivery code.'}
                 </T>
               </View>
             )}
@@ -445,7 +445,7 @@ export function OrderDetailScreen() {
         <BottomBar>
           <ActivityIndicator color={colors.teal} />
           <T size={13} color={colors.ink2} style={{ flex: 1 }} lh={18}>
-            Quote of {rupees(total)} sent. Waiting for {order.customerName.split(' ')[0]} to confirm and pay.
+            Quote of {rupees(total)} sent. Waiting for {order.customerName.split(' ')[0]} to approve it.
           </T>
         </BottomBar>
       ) : null}
@@ -456,7 +456,7 @@ export function OrderDetailScreen() {
       ) : null}
       {order.status === 'ready' ? (
         <BottomBar>
-          <Button title={order.rider ? 'Hand over to rider' : 'Waiting for rider'} disabled={!order.rider} onPress={() => nav.navigate('Handover', { id: order.id })} style={{ flex: 1 }} />
+          <Button title="Mark delivered" onPress={() => nav.navigate('Handover', { id: order.id })} style={{ flex: 1 }} />
         </BottomBar>
       ) : null}
 
@@ -501,7 +501,7 @@ export function OrderHistoryScreen() {
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <Chip label="All" active={filter === 'all'} onPress={() => setFilter('all')} />
-          <Chip label="Handed over" active={filter === 'completed'} onPress={() => setFilter('completed')} />
+          <Chip label="Delivered" active={filter === 'completed'} onPress={() => setFilter('completed')} />
           <Chip label="Rejected" active={filter === 'rejected'} onPress={() => setFilter('rejected')} />
         </View>
       </View>

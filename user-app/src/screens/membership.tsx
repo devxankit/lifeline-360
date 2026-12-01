@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Image, Pressable, ScrollView, StatusBar, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, Image, Pressable, ScrollView, StatusBar, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Rect } from 'react-native-svg';
 import { Check, Clock, FlaskConical, Plus, Stethoscope } from 'lucide-react-native';
@@ -8,7 +9,28 @@ import { AppBar, Avatar, BottomBar, Button, ListRow, RadioDot, Section, Toggle }
 import { Fade, LifelineMark } from '../components/brand';
 import { colors, radius } from '../theme';
 import { images, membershipBenefits, membershipPlans } from '../data/catalog';
-import { useStore } from '../store/AppStore';
+import { useStore, type Membership as LocalMembership } from '../store/AppStore';
+import { membershipApi, type Membership as ServerMembership } from '../api/phase9';
+import { payForBooking } from '../api/payments';
+import { rupees } from '../utils/format';
+import { useCatalogVersion } from '../api/catalog';
+
+const fmt = (d?: string) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+/** Server membership → the card the app already draws. */
+const toLocal = (m: ServerMembership | null): LocalMembership | null =>
+  m
+    ? { plan: (m.plan.code === 'monthly' ? 'monthly' : 'annual') as LocalMembership['plan'], memberId: m.memberId, validTill: fmt(m.validTill), autoRenew: m.autoRenew, members: ['self', ...m.members.map((x) => x.name)], startedAt: m.startsAt ? Date.parse(m.startsAt) : Date.now() }
+    : null;
+
+/** Keeps the card in step with the server whenever the screen is shown. */
+function useMembershipSync() {
+  const { setMembership } = useStore();
+  useFocusEffect(
+    useCallback(() => {
+      membershipApi.mine().then((r) => setMembership(toLocal(r.active))).catch(() => undefined);
+    }, [setMembership]),
+  );
+}
 
 const BENEFIT_ICON: Record<string, { icon: React.ReactNode; bg: string }> = {
   consult: { icon: <Stethoscope size={18} color={colors.teal} />, bg: colors.tealTint },
@@ -39,8 +61,17 @@ function QrMark({ size = 46 }: { size?: number }) {
 }
 
 export function MembershipScreen({ navigation }: any) {
+  const catalogVersion = useCatalogVersion();
   const insets = useSafeAreaInsets();
   const { membership, user, family, updateMembership } = useStore();
+  useMembershipSync();
+  const setAutoRenew = (v: boolean) => {
+    updateMembership({ autoRenew: v });
+    membershipApi.setAutoRenew(v).catch((e) => {
+      updateMembership({ autoRenew: !v });
+      Alert.alert('Couldn’t update', e.message);
+    });
+  };
 
   if (!membership)
     return (
@@ -135,7 +166,7 @@ export function MembershipScreen({ navigation }: any) {
           {membershipBenefits.map((b) => (
             <ListRow key={b.id} icon={BENEFIT_ICON[b.id].icon} iconBg={BENEFIT_ICON[b.id].bg} title={b.title} subtitle={b.text} />
           ))}
-          <ListRow title="Auto-renew" subtitle={membership.autoRenew ? `Renews on ${membership.validTill}` : `Expires on ${membership.validTill}. We’ll remind you first.`} last right={<Toggle label="Auto-renew" value={membership.autoRenew} onChange={(v) => updateMembership({ autoRenew: v })} />} />
+          <ListRow title="Auto-renew" subtitle={membership.autoRenew ? `Renews on ${membership.validTill}` : `Expires on ${membership.validTill}. We’ll remind you first.`} last right={<Toggle label="Auto-renew" value={membership.autoRenew} onChange={setAutoRenew} />} />
         </Section>
 
         <Section>
@@ -148,9 +179,27 @@ export function MembershipScreen({ navigation }: any) {
 }
 
 export function MembershipPlansScreen({ navigation }: any) {
-  const { membership } = useStore();
+  const catalogVersion = useCatalogVersion();
+  const { membership, setMembership, notify } = useStore();
   const [plan, setPlan] = useState<'monthly' | 'annual'>(membership?.plan ?? 'annual');
+  const [busy, setBusy] = useState(false);
   const p = membershipPlans.find((x) => x.id === plan)!;
+  const buy = async () => {
+    setBusy(true);
+    try {
+      const m = await membershipApi.start(plan, []);
+      const paid = await payForBooking('membership', m.id);
+      if (!paid) return;
+      const r = await membershipApi.mine();
+      setMembership(toLocal(r.active));
+      notify({ title: membership ? 'Membership renewed' : 'Membership active', text: `Valid till ${fmt(r.active?.validTill)}`, service: 'membership' });
+      navigation.reset({ index: 0, routes: [{ name: 'Main', params: { screen: 'Membership' } }] });
+    } catch (e) {
+      Alert.alert('Couldn’t complete', (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Choose a plan" />
@@ -168,7 +217,7 @@ export function MembershipPlansScreen({ navigation }: any) {
                   </View>
                   <T size={12} color={colors.ink2}>{x.note}</T>
                 </View>
-                <T w="bold" size={13} color={colors.amberText}>Price at launch</T>
+                <T w="bold" size={13} color={colors.amberText}>{x.price != null ? rupees(x.price) : 'Price at launch'}</T>
               </View>
             </Pressable>
           );
@@ -185,16 +234,10 @@ export function MembershipPlansScreen({ navigation }: any) {
       </ScrollView>
       <BottomBar>
         <Button
-          title={membership ? 'Switch plan' : `Continue with ${p.name.toLowerCase()}`}
+          title={p.price == null ? 'Price announced at launch' : busy ? 'Please wait…' : `${membership ? 'Renew' : 'Join'} · ${rupees(p.price)}`}
+          disabled={p.price == null || busy}
           style={{ flex: 1 }}
-          onPress={() =>
-            navigation.navigate('Checkout', {
-              idPrefix: 'MB',
-              draft: { service: 'membership', title: `Lifeline ${p.name} membership`, subtitle: 'Digital card · family benefits', when: 'Starts today', status: 'Active', amount: null, meta: { plan } },
-              lines: [],
-              total: null,
-            })
-          }
+          onPress={buy}
         />
       </BottomBar>
     </View>

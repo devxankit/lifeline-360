@@ -24,7 +24,7 @@ export function RxQuoteScreen() {
   const route = useRoute<any>();
   const { orders, catalogue, dispatch } = usePartnerStore();
   const order = orders.find((o) => o.id === route.params?.id);
-  const [items, setItems] = useState<OrderItem[]>([]);
+  const [items, setItems] = useState<OrderItem[]>(() => orders.find((o) => o.id === route.params?.id)?.items.filter((i) => !i.unavailable) ?? []);
   const [q, setQ] = useState('');
   const [rxOpen, setRxOpen] = useState(true);
 
@@ -267,11 +267,12 @@ export function PackingScreen() {
 export function HandoverScreen() {
   const nav = useNavigation<any>();
   const route = useRoute<any>();
-  const { orders, dispatch } = usePartnerStore();
+  const { orders, run } = usePartnerStore();
   const order = orders.find((o) => o.id === route.params?.id);
   const [code, setCode] = useState('');
-  const [error, setError] = useState(false);
-  if (!order || !order.rider) return null;
+  const [error, setError] = useState<string | false>(false);
+  const [busy, setBusy] = useState(false);
+  if (!order) return null;
 
   if (order.status === 'completed') {
     return (
@@ -280,22 +281,25 @@ export function HandoverScreen() {
           <CheckCircle2 size={40} color={colors.green} />
         </View>
         <T w="extrabold" size={22} center style={{ marginTop: 18 }}>
-          Handed over
+          Delivered
         </T>
         <T size={14} color={colors.muted} center lh={21} style={{ marginTop: 8 }}>
-          {order.rider.name} is on the way to {order.customerName}. {rupees(orderTotal(order))} has been added to your earnings.
+          {order.code} was delivered to {order.customerName}.{order.payment === 'Cash on delivery' ? ` Collect ${rupees(orderTotal(order))} in cash.` : ''} Your earnings are updated.
         </T>
         <Button title="Back to orders" onPress={() => nav.navigate('VendorTabs', { screen: 'VendorOrders' })} style={{ marginTop: 28 }} />
       </View>
     );
   }
 
-  const verify = (v: string) => {
-    if (v.length < 4) return;
-    if (v === order.handoverOtp) {
-      dispatch({ type: 'HANDOVER', id: order.id, now: Date.now() });
-    } else {
-      setError(true);
+  const verify = async (v: string) => {
+    if (v.length < 4 || busy) return;
+    setBusy(true);
+    try {
+      await run({ type: 'HANDOVER', id: order.id, now: Date.now(), otp: v });
+    } catch (e: any) {
+      setError(e?.fieldErrors?.otp || e?.message || 'Could not mark delivered. Try again.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -308,10 +312,10 @@ export function HandoverScreen() {
             <Bike size={22} color={colors.sky} />
           </View>
           <View style={{ flex: 1 }}>
-            <T w="bold" size={15}>{order.rider.name}</T>
-            <T size={12.5} color={colors.muted}>{order.rider.vehicle}</T>
+            <T w="bold" size={15}>{order.customerName}</T>
+            <T size={12.5} color={colors.muted}>{order.address}</T>
           </View>
-          <Pressable accessibilityLabel="Call rider" onPress={() => nav.navigate('MaskedCall', { name: order.rider!.name, label: 'Lifeline rider' })} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: colors.tealTint, alignItems: 'center', justifyContent: 'center' }}>
+          <Pressable accessibilityLabel="Call customer" onPress={() => nav.navigate('MaskedCall', { name: order.customerName, label: 'Customer' })} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: colors.tealTint, alignItems: 'center', justifyContent: 'center' }}>
             <Phone size={18} color={colors.teal} />
           </Pressable>
         </View>
@@ -319,15 +323,15 @@ export function HandoverScreen() {
         <View style={{ backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 18, gap: 16 }}>
           <View>
             <T w="bold" size={16} center>
-              Enter the rider’s pickup code
+              Enter the customer’s delivery code
             </T>
             <T size={13} color={colors.muted} center style={{ marginTop: 4 }} lh={19}>
-              Ask the rider for the 4-digit code in their app before handing over the bag.
+              Ask the customer for the 4-digit code shown in their Lifeline 360 app, then hand over the bag.
             </T>
           </View>
           <OtpBoxes
             value={code}
-            error={error}
+            error={!!error}
             onChange={(v) => {
               setCode(v);
               setError(false);
@@ -336,12 +340,9 @@ export function HandoverScreen() {
           />
           {error ? (
             <T size={12.5} color={colors.redText} center>
-              That code doesn’t match. Check with the rider.
+              {error}
             </T>
           ) : null}
-          <T size={12} color={colors.faint} center>
-            Demo pickup code: {order.handoverOtp}
-          </T>
         </View>
 
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4 }}>

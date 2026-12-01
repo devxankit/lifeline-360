@@ -91,3 +91,8 @@ export function initSockets(httpServer, { onDriverLocation } = {}) {
 export const emitToUser = (userId, event, data) => io?.to(`user:${userId}`).emit(event, data)
 export const emitToBooking = (bookingId, event, data) => io?.to(`booking:${bookingId}`).emit(event, data)
 export const emitToOps = (event, data) => io?.to('ops').emit(event, data)
+
+/** Graceful shutdown: tell connected apps to reconnect elsewhere and close. */
+export function closeSockets() {
+  io?.close()
+}

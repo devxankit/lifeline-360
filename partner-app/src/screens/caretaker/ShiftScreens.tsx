@@ -10,27 +10,55 @@ import { dayKeyOf, nextOpenSlot, useNow, usePartnerStore } from '../../store/Par
 import { DayKey } from '../../store/types';
 import { OtpBoxes, Sheet } from '../../components/partner';
 import { SLOTS } from '../../data/seed';
+import { currentLocation, metersBetween } from '../../api/caretaker';
+import { errorText } from '../../api/partner';
 import { formatDayTime } from '../../ui/utils/format';
 
 const lav = service.nursing;
-const GEOFENCE_M = 200;
+/** Matches the server default (Admin → Settings → Nursing); the server makes the final check. */
+const GEOFENCE_M = 300;
 
 /* ----------------------------------------------------------------- Check-in */
 
 export function CheckInScreen() {
   const nav = useNavigation<any>();
   const route = useRoute<any>();
-  const { bookings, dispatch } = usePartnerStore();
+  const { bookings, run } = usePartnerStore();
   const b = bookings.find((x) => x.id === route.params?.id);
   const [distance, setDistance] = useState<number | null>(null);
+  const [here, setHere] = useState<{ lat: number; lng: number } | null>(null);
+  const [locating, setLocating] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const target = b?.location;
 
-  // Location check is simulated in this build; the backend geofence verifies it later.
+  const locate = React.useCallback(() => {
+    setLocating(true);
+    currentLocation().then((p) => {
+      setHere(p);
+      setDistance(metersBetween(p, target));
+      setLocating(false);
+    });
+  }, [target]);
   useEffect(() => {
-    const t = setTimeout(() => setDistance(30 + Math.round(Math.random() * 40)), 1800);
-    return () => clearTimeout(t);
-  }, []);
+    locate();
+  }, [locate]);
   if (!b) return null;
-  const inside = distance != null && distance <= GEOFENCE_M;
+  // No GPS on the booking: the server can't check the distance, so allow check-in (it's flagged for the admin).
+  const unverifiable = !locating && (distance == null);
+  const inside = unverifiable || (distance != null && distance <= GEOFENCE_M);
+  const checkIn = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await run({ type: 'CHECK_IN', id: b.id, distanceM: distance ?? 0, now: Date.now(), location: here });
+      nav.replace('ActiveService', { id: b.id });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.white }}>
@@ -41,30 +69,29 @@ export function CheckInScreen() {
       <View style={{ padding: 20, gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: inside ? colors.greenSoft : colors.surface2, alignItems: 'center', justifyContent: 'center' }}>
-            {distance == null ? <ActivityIndicator color={colors.teal} /> : inside ? <CheckCircle2 size={22} color={colors.green} /> : <LocateFixed size={22} color={colors.muted} />}
+            {locating ? <ActivityIndicator color={colors.teal} /> : inside ? <CheckCircle2 size={22} color={colors.green} /> : <LocateFixed size={22} color={colors.muted} />}
           </View>
           <View style={{ flex: 1 }}>
             <T w="bold" size={16}>
-              {distance == null ? 'Checking your location…' : inside ? 'You’re at the address' : 'You seem far from the address'}
+              {locating ? 'Checking your location…' : unverifiable ? 'Location can’t be checked' : inside ? 'You’re at the address' : 'You seem far from the address'}
             </T>
             <T size={12.5} color={colors.muted}>
-              {distance == null ? 'Keep location on' : `${distance} m from ${b.address.split(',')[0]}`}
+              {locating ? 'Keep location on' : distance == null ? (here ? 'This address has no map position' : 'Turn on location for this app') : `${distance} m from ${b.address.split(',')[0]}`}
             </T>
           </View>
         </View>
         <T size={12.5} color={colors.muted} lh={18}>
           Checking in starts your shift timer and lets the family know you’ve arrived. You must be within {GEOFENCE_M} m of the address.
         </T>
+        {error ? <T size={13} color={colors.redText}>{error}</T> : null}
+        {!locating && !inside ? <Button title="Check again" variant="ghost" onPress={locate} /> : null}
       </View>
       <View style={{ flex: 1 }} />
       <BottomBar>
         <Button
-          title="Check in & start"
-          disabled={!inside}
-          onPress={() => {
-            dispatch({ type: 'CHECK_IN', id: b.id, distanceM: distance ?? 0, now: Date.now() });
-            nav.replace('ActiveService', { id: b.id });
-          }}
+          title={busy ? 'Checking in…' : 'Check in & start'}
+          disabled={!inside || busy || locating}
+          onPress={checkIn}
           style={{ flex: 1 }}
         />
       </BottomBar>
@@ -212,12 +239,23 @@ export function ActiveServiceScreen() {
 export function CompleteServiceScreen() {
   const route = useRoute<any>();
   const now = useNow();
-  const { bookings, dispatch } = usePartnerStore();
+  const { bookings, run } = usePartnerStore();
   const b = bookings.find((x) => x.id === route.params?.id);
   const [code, setCode] = useState('');
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | false>(false);
+  const [busy, setBusy] = useState(false);
   if (!b) return null;
   if (b.status === 'completed') return <CompletedView id={b.id} />;
+  const submit = async (v: string) => {
+    setBusy(true);
+    try {
+      await run({ type: 'COMPLETE_BOOKING', id: b.id, now: Date.now(), otp: v, cashCollected: b.paymentMethod === 'cash' });
+    } catch (e: any) {
+      setError(e?.fieldErrors?.otp || errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const done = b.tasks.filter((t) => t.done).length;
   return (
@@ -246,29 +284,24 @@ export function CompleteServiceScreen() {
               Completion code from the family
             </T>
             <T size={13} color={colors.muted} center lh={19} style={{ marginTop: 4 }}>
-              {b.familyName} received a 4-digit code by SMS. Enter it to close the booking.
+              Ask {b.familyName} for the 4-digit code in their Lifeline 360 app.{b.paymentMethod === 'cash' ? ` Collect ${rupees(b.payout)} in cash first.` : ''}
             </T>
           </View>
           <OtpBoxes
             value={code}
-            error={error}
+            error={!!error}
             onChange={(v) => {
               setCode(v);
               setError(false);
-              if (v.length === 4) {
-                if (v === b.completionOtp) dispatch({ type: 'COMPLETE_BOOKING', id: b.id, now: Date.now() });
-                else setError(true);
-              }
+              if (v.length === 4 && !busy) submit(v);
             }}
           />
+          {busy ? <ActivityIndicator color={colors.teal} /> : null}
           {error ? (
             <T size={12.5} color={colors.redText} center>
-              That code doesn’t match. Ask the family to check their SMS.
+              {error}
             </T>
           ) : null}
-          <T size={12} color={colors.faint} center>
-            Demo completion code: {b.completionOtp}
-          </T>
         </View>
       </ScrollView>
     </View>
@@ -288,7 +321,7 @@ function CompletedView({ id }: { id: string }) {
         Service completed
       </T>
       <T size={14} color={colors.muted} center lh={21} style={{ marginTop: 8 }}>
-        {rupees(b.payout)} has been added to your earnings. {b.familyName} will be asked to rate the care.
+        Your earnings are updated. {b.familyName} will be asked to rate the care.
       </T>
       <Button title="Back to today" onPress={() => nav.navigate('CaretakerTabs', { screen: 'CaretakerToday' })} style={{ marginTop: 28 }} />
     </View>

@@ -49,6 +49,10 @@ export async function updateProfile(req, res) {
   if (!parsed.success) throw invalid(fieldErrorsOf(parsed.error))
   const body = parsed.data
 
+  // Keep the shop's saved GPS position unless a new one is sent.
+  if (partner.role === 'vendor' || partner.role === 'caretaker') body.details.location ??= partner.details?.location
+  if (partner.role === 'caretaker' && !body.details.services?.length) body.details.services = partner.details?.services ?? []
+
   if (partner.role === 'driver') {
     // Keep the existing vehicle if this save is only the personal step.
     body.details.vehicle ??= partner.details?.vehicle

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StatusBar, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StatusBar, TextInput, View } from 'react-native';
+import { meApi } from '../../api/me';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -624,6 +625,23 @@ const FAQ = {
 export function HelpScreen() {
   const { session } = usePartnerStore();
   const [open, setOpen] = useState<number | null>(0);
+  const [subject, setSubject] = useState('');
+  const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sentCode, setSentCode] = useState('');
+  const sendTicket = async () => {
+    setSending(true);
+    try {
+      const t = await meApi.createTicket({ category: 'partner', subject: subject.trim(), message: message.trim() });
+      setSentCode(t.code);
+      setSubject('');
+      setMessage('');
+    } catch (e) {
+      Alert.alert('Couldn’t send', (e as Error).message);
+    } finally {
+      setSending(false);
+    }
+  };
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Help & support" />
@@ -644,6 +662,13 @@ export function HelpScreen() {
               </T>
             </Pressable>
           ))}
+        </View>
+        <View style={[card, { padding: 14, gap: 10 }]}>
+          <T w="bold" size={15}>Message the partner team</T>
+          {sentCode ? <T size={13} color={colors.teal}>Sent as {sentCode}. We’ll reply here in your notifications.</T> : null}
+          <TextInput value={subject} onChangeText={setSubject} placeholder="Subject" placeholderTextColor={colors.faint} maxLength={120} style={{ height: 44, borderRadius: 10, borderWidth: 1, borderColor: colors.lineStrong, paddingHorizontal: 12, fontFamily: 'PlusJakartaSans-Medium', fontSize: 14, color: colors.ink }} />
+          <TextInput value={message} onChangeText={setMessage} placeholder="What do you need help with?" placeholderTextColor={colors.faint} multiline style={{ minHeight: 90, borderRadius: 10, borderWidth: 1, borderColor: colors.lineStrong, padding: 12, fontFamily: 'PlusJakartaSans-Medium', fontSize: 14, color: colors.ink, textAlignVertical: 'top' }} />
+          <Button title={sending ? 'Sending…' : 'Send'} disabled={subject.trim().length < 3 || message.trim().length < 2 || sending} onPress={sendTicket} />
         </View>
         <T w="bold" size={15} style={{ marginTop: 4 }}>
           Common questions

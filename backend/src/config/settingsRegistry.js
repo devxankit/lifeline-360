@@ -104,6 +104,54 @@ export const SETTINGS_GROUPS = [
     ],
   },
   {
+    key: 'medicine',
+    label: 'Medicine orders',
+    description: 'Delivery charges and how far pharmacies deliver.',
+    fields: [
+      { key: 'medicine.deliveryFee', label: 'Delivery fee (₹)', type: 'number', default: 30, min: 0, max: 500, public: true, apps: ['user', 'web'] },
+      { key: 'medicine.freeDeliveryAbove', label: 'Free delivery above (₹, 0 = never)', type: 'number', default: 499, min: 0, max: 100000, public: true, apps: ['user', 'web'] },
+      { key: 'medicine.minOrder', label: 'Minimum order (₹)', type: 'number', default: 0, min: 0, max: 100000, public: true, apps: ['user'] },
+      { key: 'medicine.maxRadiusKm', label: 'Furthest pharmacy to route to (km)', type: 'number', default: 8, min: 1, max: 50 },
+    ],
+  },
+  {
+    key: 'lab',
+    label: 'Lab tests',
+    description: 'Home sample collection.',
+    fields: [
+      { key: 'lab.slotCapacity', label: 'Bookings per collection slot per day', type: 'number', default: 20, min: 1, max: 500 },
+      { key: 'lab.collectionFee', label: 'Home collection fee (₹)', type: 'number', default: 0, min: 0, max: 2000, public: true, apps: ['user', 'web'] },
+    ],
+  },
+  {
+    key: 'doctor',
+    label: 'Doctor consultations',
+    description: 'Booking rules and the video room. Each doctor’s days, hours and fees are in Catalogue → Doctors.',
+    fields: [
+      { key: 'doctor.minLeadMinutes', label: 'Earliest booking (minutes from now)', type: 'number', default: 30, min: 0, max: 1440 },
+      { key: 'doctor.cancelBeforeMinutes', label: 'Customers can cancel up to (minutes before)', type: 'number', default: 60, min: 0, max: 2880, public: true, apps: ['user'] },
+      { key: 'doctor.videoBaseUrl', label: 'Video room address', type: 'text', default: 'https://meet.jit.si/', hint: 'Each consult gets its own private room under this address.' },
+    ],
+  },
+  {
+    key: 'membership',
+    label: 'Membership benefits',
+    description: 'What members save. Plan prices and durations are in Membership.',
+    fields: [
+      { key: 'membership.labDiscountPercent', label: 'Member discount on lab tests (%)', type: 'number', default: 10, min: 0, max: 100, public: true, apps: ['user', 'web'] },
+      { key: 'membership.consultDiscountPercent', label: 'Member discount on doctor consultations (%)', type: 'number', default: 10, min: 0, max: 100, public: true, apps: ['user', 'web'] },
+    ],
+  },
+  {
+    key: 'nursing',
+    label: 'Nursing & caretakers',
+    description: 'How far caretakers travel and how close they must be to check in.',
+    fields: [
+      { key: 'nursing.maxRadiusKm', label: 'Furthest caretaker to offer a booking to (km)', type: 'number', default: 15, min: 1, max: 100 },
+      { key: 'nursing.checkInRadiusM', label: 'Check-in distance from the address (metres)', type: 'number', default: 300, min: 50, max: 5000, public: true, apps: ['partner'] },
+    ],
+  },
+  {
     key: 'languages',
     label: 'Languages',
     description: 'Languages people can choose in the apps and on the website.',

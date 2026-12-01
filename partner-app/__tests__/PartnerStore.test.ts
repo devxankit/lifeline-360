@@ -1,5 +1,5 @@
 import { DEMO, earningsSummary, initialState, nextOpenSlot, orderTotal, reducer } from '../src/store/PartnerStore';
-import { PartnerState, WeeklySchedule } from '../src/store/types';
+import { Booking, PartnerState, VendorOrder, WeeklySchedule } from '../src/store/types';
 import { isoDate, startOfDay } from '../src/ui/utils/format';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -28,100 +28,97 @@ function tickUntil(s: PartnerState, done: (x: PartnerState) => boolean, from = N
   return { s, t };
 }
 
-test('a normal order goes new → packing → ready → completed and lands in earnings', () => {
+const serverOrder = (id: string, status: VendorOrder['status'], extra: Partial<VendorOrder> = {}): VendorOrder => ({
+  id, code: 'LL-M-10001', customerName: 'Ravi', customerArea: 'CP', address: '12 Barakhamba Rd, CP', distanceKm: 1.2,
+  placedAt: NOW, acceptBy: NOW + 300000, status, payment: 'Cash on delivery', deliveryFee: 30, seen: false, handoverOtp: '',
+  items: [
+    { medId: 'm1', name: 'Dolo 650', pack: '15 tabs', qty: 2, price: 31, rx: false, packed: false, unavailable: false },
+    { medId: 'm2', name: 'Crocin', pack: '20 tabs', qty: 1, price: 42, rx: false, packed: false, unavailable: false },
+  ],
+  ...extra,
+});
+const ID1 = 'a'.repeat(24);
+const ID2 = 'b'.repeat(24);
+
+test('pharmacy orders come only from the server — the simulator creates none', () => {
   const start = approved('vendor');
-  let { s, t } = tickUntil(start, (x) => x.orders.some((o) => o.status === 'new'));
-  const order = s.orders.find((o) => o.status === 'new')!;
-  expect(order.prescription).toBeUndefined();
-
-  s = reducer(s, { type: 'ACCEPT_ORDER', id: order.id });
-  expect(s.orders.find((o) => o.id === order.id)!.status).toBe('packing');
-
-  const stockBefore = s.catalogue.find((m) => m.id === order.items[0].medId)!.stock;
-  s = reducer(s, { type: 'MARK_READY', id: order.id, now: t });
-  expect(s.orders.find((o) => o.id === order.id)!.status).toBe('ready');
-  expect(s.catalogue.find((m) => m.id === order.items[0].medId)!.stock).toBe(stockBefore - order.items[0].qty);
-
-  // Handover is refused until a rider is assigned.
-  expect(reducer(s, { type: 'HANDOVER', id: order.id, now: t })).toBe(s);
-  s = reducer(s, { type: 'TICK', now: t + DEMO.riderAssign, rand: 0.1 });
-  expect(s.orders.find((o) => o.id === order.id)!.rider).toBeDefined();
-
-  const ledgerBefore = s.ledger.vendor.length;
-  s = reducer(s, { type: 'HANDOVER', id: order.id, now: t + DEMO.riderAssign + 1000 });
-  expect(s.orders.find((o) => o.id === order.id)!.status).toBe('completed');
-  const entry = s.ledger.vendor[ledgerBefore];
-  expect(entry.gross).toBe(orderTotal(order));
-  expect(entry.gross - entry.commission).toBe(entry.net);
+  expect(start.orders).toHaveLength(0);
+  const { s } = tickUntil(start, () => false);
+  expect(s.orders).toHaveLength(0);
 });
 
-test('a prescription order is quoted, confirmed by the customer, then packed', () => {
-  let s = approved('vendor');
-  s = { ...s, arrivals: 2 }; // every third arrival carries a prescription
-  let t: number;
-  ({ s, t } = tickUntil(s, (x) => x.orders.some((o) => o.status === 'new')));
-  const order = s.orders.find((o) => o.status === 'new')!;
-  expect(order.prescription).toBeDefined();
-  expect(order.items).toHaveLength(0);
-
-  // Accepting without a quote does nothing for an Rx order.
-  expect(reducer(s, { type: 'ACCEPT_ORDER', id: order.id }).orders.find((o) => o.id === order.id)!.status).toBe('new');
-
-  const telma = s.catalogue.find((m) => m.id === 'm6')!;
-  s = reducer(s, { type: 'SEND_QUOTE', id: order.id, now: t, items: [{ medId: telma.id, name: telma.name, pack: telma.pack, qty: 2, price: telma.price, rx: true, packed: false, unavailable: false }] });
-  expect(s.orders.find((o) => o.id === order.id)!.status).toBe('quote_sent');
-  s = reducer(s, { type: 'TICK', now: t + DEMO.quoteConfirm, rand: 0.5 });
-  expect(s.orders.find((o) => o.id === order.id)!.status).toBe('packing');
+test('server sync keeps packing ticks and missing items marked on this phone', () => {
+  let s = reducer(approved('vendor'), { type: 'VENDOR_SYNC', orders: [serverOrder(ID1, 'packing')] });
+  s = reducer(s, { type: 'TOGGLE_PACKED', id: ID1, medId: 'm1' });
+  s = reducer(s, { type: 'SET_UNAVAILABLE', id: ID1, medId: 'm2', unavailable: true, substitute: 'Calpol' });
+  s = reducer(s, { type: 'VENDOR_SYNC', orders: [serverOrder(ID1, 'packing')] });
+  const o = s.orders.find((x) => x.id === ID1)!;
+  expect(o.items[0].packed).toBe(true);
+  expect(o.items[1]).toMatchObject({ unavailable: true, substitute: 'Calpol' });
+  expect(orderTotal(o)).toBe(2 * 31 + 30);
+  // Once the server moves on (ready), its version wins.
+  s = reducer(s, { type: 'VENDOR_SYNC', orders: [serverOrder(ID1, 'ready')] });
+  expect(s.orders[0].items[0].packed).toBe(false);
 });
 
-test('an order not accepted in time is marked missed, and only one new order waits at a time', () => {
-  let { s, t } = tickUntil(approved('vendor'), (x) => x.orders.some((o) => o.status === 'new'));
-  const order = s.orders.find((o) => o.status === 'new')!;
-  s = reducer(s, { type: 'TICK', now: t + 60000, rand: 0.5 });
-  expect(s.orders.filter((o) => o.status === 'new')).toHaveLength(1);
-  s = reducer(s, { type: 'TICK', now: order.acceptBy + 1, rand: 0.5 });
-  const missed = s.orders.find((o) => o.id === order.id)!;
-  expect(missed.status).toBe('rejected');
-  expect(missed.rejectReason).toBe('Not accepted in time');
+test('an offer that disappears from the server is kept as passed on', () => {
+  let s = reducer(approved('vendor'), { type: 'VENDOR_SYNC', orders: [serverOrder(ID1, 'new'), serverOrder(ID2, 'new')] });
+  s = reducer(s, { type: 'VENDOR_SYNC', orders: [serverOrder(ID2, 'packing')] });
+  expect(s.orders.find((o) => o.id === ID1)).toMatchObject({ status: 'rejected', rejectReason: 'Passed to another pharmacy' });
+  expect(s.orders.find((o) => o.id === ID2)!.status).toBe('packing');
 });
 
-test('no orders arrive while the store is closed', () => {
-  let s = approved('vendor');
-  s = reducer(s, { type: 'SET_OPEN', open: false, now: NOW });
-  const { s: after } = tickUntil(s, () => false);
-  expect(after.orders.some((o) => o.status === 'new')).toBe(false);
+test('handover of a server order waits for the server (delivery code check)', () => {
+  let s = reducer(approved('vendor'), { type: 'VENDOR_SYNC', orders: [serverOrder(ID1, 'ready', { rider: { name: 'x', phone: '', vehicle: '' } })] });
+  s = reducer(s, { type: 'HANDOVER', id: ID1, now: NOW, otp: '1234' });
+  expect(s.orders[0].status).toBe('ready');
+  s = reducer(s, { type: 'VENDOR_ORDER', order: serverOrder(ID1, 'completed', { completedAt: NOW }) });
+  expect(s.orders[0].status).toBe('completed');
 });
 
-test('unavailable items are left out of the total and the stock', () => {
-  let s = approved('vendor');
-  const order = s.orders.find((o) => o.status === 'packing')!;
-  const dropped = order.items[0];
-  s = reducer(s, { type: 'SET_UNAVAILABLE', id: order.id, medId: dropped.medId, unavailable: true, substitute: 'Something else' });
-  const updated = s.orders.find((o) => o.id === order.id)!;
-  expect(orderTotal(updated)).toBe(orderTotal(order) - dropped.qty * dropped.price);
-  const stockBefore = s.catalogue.find((m) => m.id === dropped.medId)!.stock;
-  s = reducer(s, { type: 'MARK_READY', id: order.id, now: NOW });
-  expect(s.catalogue.find((m) => m.id === dropped.medId)!.stock).toBe(stockBefore);
+test('store status and catalogue follow the server', () => {
+  let s = reducer(approved('vendor'), { type: 'VENDOR_SYNC', open: false, categories: [{ id: 'fever', label: 'Fever & pain' }] });
+  expect(s.isStoreOpen).toBe(false);
+  expect(s.categories.map((c) => c.id)).toEqual(['fever']);
 });
 
-test('a booking goes requested → accepted → on the way → in progress → completed, then gets rated', () => {
-  let { s, t } = tickUntil(approved('caretaker'), (x) => x.bookings.some((b) => b.status === 'requested'));
-  const b = s.bookings.find((x) => x.status === 'requested')!;
-  s = reducer(s, { type: 'ACCEPT_BOOKING', id: b.id });
-  s = reducer(s, { type: 'START_TRAVEL', id: b.id });
-  expect(s.bookings.find((x) => x.id === b.id)!.status).toBe('on_the_way');
-  s = reducer(s, { type: 'CHECK_IN', id: b.id, distanceM: 40, now: t });
-  s = reducer(s, { type: 'TOGGLE_TASK', id: b.id, taskId: 't0', now: t + 1000 });
-  expect(s.bookings.find((x) => x.id === b.id)!.tasks[0].done).toBe(true);
+const serverBooking = (id: string, status: Booking['status'], extra: Partial<Booking> = {}): Booking => ({
+  id, code: 'LL-N-10001', patientName: 'Kamla Devi', patientAge: 78, patientGender: 'Female', condition: 'Hip fracture', serviceId: 'n1',
+  serviceName: 'Elderly care', packageLabel: '12-hour day shift', startAt: NOW + 86400000, hours: 12, address: '12 Barakhamba Rd, CP', area: 'CP',
+  distanceKm: 1.1, familyName: 'Ravi', familyRelation: 'Mother', careNotes: ['Diabetic diet'], payout: 1020, status, requestedAt: NOW,
+  respondBy: NOW + 900000, seen: false, notes: '', completionOtp: '',
+  tasks: [{ id: 't1', label: 'Vitals', time: 'On arrival', done: false }],
+  ...extra,
+});
 
-  const before = earningsSummary(s.ledger.caretaker, t).balance;
-  s = reducer(s, { type: 'COMPLETE_BOOKING', id: b.id, now: t + 2000 });
-  expect(s.bookings.find((x) => x.id === b.id)!.status).toBe('completed');
-  expect(earningsSummary(s.ledger.caretaker, t + 2000).balance).toBe(before + b.payout);
+test('caretaker requests come only from the server — the simulator creates none', () => {
+  const start = approved('caretaker');
+  expect(start.bookings).toHaveLength(0);
+  const { s } = tickUntil(start, () => false);
+  expect(s.bookings).toHaveLength(0);
+});
 
-  s = reducer(s, { type: 'TICK', now: t + 2000 + DEMO.ratingAfter, rand: 0.5 });
-  expect(s.bookings.find((x) => x.id === b.id)!.rating).toBe(5);
-  expect(s.reviews[0].id).toBe(`r-${b.id}`);
+test('server bookings sync; ratings become reviews; withdrawn requests are kept as passed on', () => {
+  let s = reducer(approved('caretaker'), { type: 'CARETAKER_SYNC', bookings: [serverBooking(ID1, 'requested'), serverBooking(ID2, 'completed', { rating: 5, ratingText: 'Very kind', completedAt: NOW })] });
+  expect(s.reviews).toEqual([expect.objectContaining({ id: `r-${ID2}`, stars: 5, text: 'Very kind' })]);
+  s = reducer(s, { type: 'CARETAKER_SYNC', bookings: [serverBooking(ID2, 'completed', { rating: 5 })] });
+  expect(s.bookings.find((b) => b.id === ID1)).toMatchObject({ status: 'declined', declineReason: 'Passed to another caretaker' });
+});
+
+test('completing a server booking waits for the server (family code check)', () => {
+  let s = reducer(approved('caretaker'), { type: 'CARETAKER_SYNC', bookings: [serverBooking(ID1, 'in_progress')] });
+  s = reducer(s, { type: 'COMPLETE_BOOKING', id: ID1, now: NOW, otp: '1234' });
+  expect(s.bookings[0].status).toBe('in_progress');
+  s = reducer(s, { type: 'CARETAKER_BOOKING', booking: serverBooking(ID1, 'completed', { completedAt: NOW }) });
+  expect(s.bookings[0].status).toBe('completed');
+});
+
+test('availability, schedule, leave and services follow the server', () => {
+  const s = reducer(approved('caretaker'), { type: 'CARETAKER_SYNC', available: false, schedule: { mon: ['night'] }, leaveDates: ['2026-12-01'], services: ['n1'] });
+  expect(s.isAvailable).toBe(false);
+  expect(s.schedule.mon).toEqual(['night']);
+  expect(s.leaveDates).toEqual(['2026-12-01']);
+  expect(s.services.filter((x) => x.enabled).map((x) => x.id)).toEqual(['n1']);
 });
 
 test('requests only use open slots and skip leave days', () => {

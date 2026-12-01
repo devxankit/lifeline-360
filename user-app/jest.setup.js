@@ -7,3 +7,4 @@ jest.mock('@react-native-community/geolocation', () => ({
 jest.mock('socket.io-client', () => ({
   io: jest.fn(() => ({ on: jest.fn(), emit: jest.fn(), removeAllListeners: jest.fn(), disconnect: jest.fn(), connected: false })),
 }));
+jest.mock('react-native-razorpay', () => ({ open: jest.fn(async () => ({ razorpay_payment_id: 'pay_test', razorpay_signature: 'sig' })) }));

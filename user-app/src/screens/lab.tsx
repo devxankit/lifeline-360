@@ -1,14 +1,19 @@
-import React, { useMemo, useState } from 'react';
-import { Alert, Image, Pressable, ScrollView, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { Check, Clock, Download, Droplet, FileText, FlaskConical, Search, Share2, Trash2, Utensils } from 'lucide-react-native';
 import T from '../components/T';
-import { AppBar, BottomBar, Button, IconButton, InfoRow, Section, Segmented } from '../components/ui';
+import { AppBar, BottomBar, Button, IconButton, InfoRow, RadioDot, Section, Segmented, StatusBadge, Timeline } from '../components/ui';
 import { AddressSummary, PatientPicker } from '../components/pickers';
 import { Fade } from '../components/brand';
 import { colors, radius, service } from '../theme';
 import { images, labItems, labSlots, nextDays } from '../data/catalog';
 import { useStore } from '../store/AppStore';
 import { rupees } from '../utils/format';
+import { LAB_STEP, labApi, localDay, type LabBooking, type LabTotals } from '../api/phase9';
+import { currentLocation } from '../api/ambulance';
+import { payForBooking } from '../api/payments';
+import { ApiError } from '../api/client';
+import { useCatalogVersion } from '../api/catalog';
 
 const S = service.lab;
 
@@ -32,13 +37,14 @@ function useLabCart() {
 /* ------------------------------------------------------------------ Home */
 
 export function LabHomeScreen({ navigation }: any) {
+  const catalogVersion = useCatalogVersion();
   const [tab, setTab] = useState<'package' | 'test'>('package');
   const [q, setQ] = useState('');
   const { items, total } = useLabCart();
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
     return labItems.filter((l) => l.kind === tab && (!s || l.name.toLowerCase().includes(s)));
-  }, [tab, q]);
+  }, [tab, q, catalogVersion]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -107,6 +113,7 @@ function Meta({ icon, text }: { icon: React.ReactNode; text: string }) {
 /* ---------------------------------------------------------------- Detail */
 
 export function LabTestDetailScreen({ navigation, route }: any) {
+  const catalogVersion = useCatalogVersion();
   const l = labItems.find((x) => x.id === route.params.id)!;
   const { labCart, toggleLab } = useStore();
   const on = labCart.includes(l.id);
@@ -163,13 +170,31 @@ function Fact({ icon, label, value }: { icon: React.ReactNode; label: string; va
 /* --------------------------------------------------------------- Schedule */
 
 export function LabScheduleScreen({ navigation }: any) {
+  const catalogVersion = useCatalogVersion();
   const { items, total, mrp } = useLabCart();
-  const { toggleLab } = useStore();
-  const days = useMemo(() => nextDays(5).slice(1), []);
+  const { toggleLab, user, family, addresses, addressId, addBooking, clearLabCart, notify } = useStore();
+  const days = useMemo(() => nextDays(5).slice(1), [catalogVersion]);
   const [day, setDay] = useState(0);
   const [slot, setSlot] = useState<string | null>(null);
+  const [slots, setSlots] = useState<{ id: string; label: string; left: number }[] | null>(null);
+  const [totals, setTotals] = useState<LabTotals | null>(null);
+  const [pay, setPay] = useState<'online' | 'cash'>('online');
+  const [placing, setPlacing] = useState(false);
   const [patient, setPatient] = useState('Self');
-  const fee = total >= 999 ? 0 : 99;
+  const date = localDay(days[day].date);
+  const codes = items.map((x) => x.id).join(',');
+  useEffect(() => {
+    setSlots(null);
+    setSlot(null);
+    labApi.slots(date).then(setSlots).catch(() => setSlots([]));
+  }, [date]);
+  useEffect(() => {
+    if (codes) labApi.price(codes.split(',')).then(setTotals).catch(() => setTotals(null));
+  }, [codes]);
+  const fee = totals?.collectionFee ?? 0;
+  const discount = totals?.memberDiscount ?? 0;
+  const payable = totals?.total ?? total;
+  const slotLabel = slots?.find((s) => s.id === slot)?.label;
 
   if (!items.length)
     return (
@@ -183,26 +208,45 @@ export function LabScheduleScreen({ navigation }: any) {
       </View>
     );
 
-  const book = () => {
-    navigation.navigate('Checkout', {
-      idPrefix: 'L',
-      allowCash: false,
-      draft: {
+  const book = async () => {
+    const addr = addresses.find((a) => a.id === addressId);
+    if (!addr || !slot) {
+      Alert.alert(addr ? 'Choose a slot' : 'Add an address', addr ? 'Pick a collection time.' : 'Choose where the sample should be collected.');
+      return;
+    }
+    const person = patient === 'Self' ? { name: user?.name || 'Self', relation: 'Self' } : family.find((f) => f.name === patient);
+    setPlacing(true);
+    try {
+      const location = await currentLocation();
+      const b = await labApi.create({
+        items: items.map((x) => x.id),
+        slotDate: date,
+        slot,
+        patient: { name: person?.name || patient, age: Number((person as any)?.age) || undefined, gender: (person as any)?.gender || undefined, relation: person?.relation },
+        address: { label: addr.label, line: addr.line, area: addr.area, city: addr.city, pincode: addr.pincode, location: location ?? undefined },
+        paymentMethod: pay,
+      });
+      addBooking({
+        id: b.id,
         service: 'lab',
         title: items.length === 1 ? items[0].name : `${items[0].name} + ${items.length - 1} more`,
-        subtitle: 'Home sample collection',
-        when: `${days[day].label}, ${slot}`,
+        subtitle: `${b.code} · home sample collection`,
+        when: `${days[day].label}, ${b.slotLabel}`,
         status: 'Scheduled',
-        amount: total + fee,
-        meta: { items: items.map((x) => x.id), patient, step: 0 },
-      },
-      lines: [
-        { label: 'Tests (MRP)', amount: mrp },
-        { label: 'Discount', amount: -(mrp - total) },
-        { label: 'Home collection fee', amount: fee },
-      ],
-      total: total + fee,
-    });
+        amount: b.totals.total,
+        createdAt: Date.now(),
+        meta: { serverId: b.id, code: b.code, patient, method: pay },
+      });
+      clearLabCart();
+      notify({ title: 'Lab test booked', text: `${b.code} · ${days[day].label}, ${b.slotLabel}`, service: 'lab' });
+      navigation.reset({ index: 1, routes: [{ name: 'Main' }, { name: 'LabTracking', params: { id: b.id } }] });
+    } catch (e) {
+      const fe = e instanceof ApiError ? (e as any).fieldErrors : null;
+      Alert.alert('Couldn’t book', (fe && (Object.values(fe)[0] as string)) || (e as Error).message);
+      if (fe?.slot) labApi.slots(date).then(setSlots).catch(() => undefined);
+    } finally {
+      setPlacing(false);
+    }
   };
 
   return (
@@ -233,11 +277,15 @@ export function LabScheduleScreen({ navigation }: any) {
             ))}
           </ScrollView>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-            {labSlots.map((s) => (
-              <Pressable key={s} onPress={() => setSlot(s)} style={{ width: '48.6%', height: 42, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: s === slot ? colors.teal : colors.white, borderWidth: s === slot ? 0 : 1, borderColor: colors.tealLine }}>
-                <T w="semibold" size={13} color={s === slot ? colors.white : colors.teal}>{s}</T>
-              </Pressable>
-            ))}
+            {slots == null ? <ActivityIndicator color={colors.teal} /> : null}
+            {slots?.map((s) => {
+              const full = s.left < 1;
+              return (
+                <Pressable key={s.id} disabled={full} onPress={() => setSlot(s.id)} style={{ width: '48.6%', height: 42, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', opacity: full ? 0.45 : 1, backgroundColor: s.id === slot ? colors.teal : colors.white, borderWidth: s.id === slot ? 0 : 1, borderColor: colors.tealLine }}>
+                  <T w="semibold" size={13} color={s.id === slot ? colors.white : colors.teal}>{full ? `${s.label} · full` : s.label}</T>
+                </Pressable>
+              );
+            })}
           </View>
           <T size={12} color={colors.muted} style={{ marginTop: 10 }}>Morning slots are best for fasting tests.</T>
         </Section>
@@ -247,15 +295,28 @@ export function LabScheduleScreen({ navigation }: any) {
         <Section title="Bill summary">
           <InfoRow label="Tests (MRP)" value={rupees(mrp)} />
           <InfoRow label="Discount" value={rupees(-(mrp - total))} />
+          {discount ? <InfoRow label="Member discount" value={'− ' + rupees(discount)} /> : null}
           <InfoRow label="Home collection" value={fee ? rupees(fee) : 'Free'} />
+          <InfoRow label="To pay" value={rupees(payable)} bold />
+        </Section>
+        <Section title="Payment">
+          {([['online', 'Pay online', 'UPI, card or net banking in the app'], ['cash', 'Cash at collection', 'Pay the collection agent']] as const).map(([id, label, note]) => (
+            <Pressable key={id} onPress={() => setPay(id)} accessibilityRole="radio" accessibilityState={{ checked: pay === id }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}>
+              <View style={{ flex: 1 }}>
+                <T w="semibold" size={14}>{label}</T>
+                <T size={12} color={colors.muted}>{note}</T>
+              </View>
+              <RadioDot on={pay === id} />
+            </Pressable>
+          ))}
         </Section>
       </ScrollView>
       <BottomBar>
         <View>
-          <T size={12} color={colors.muted}>{slot ? `${days[day].label}, ${slot}` : 'Choose a slot'}</T>
-          <T w="extrabold" size={18}>{rupees(total + fee)}</T>
+          <T size={12} color={colors.muted}>{slotLabel ? `${days[day].label}, ${slotLabel}` : 'Choose a slot'}</T>
+          <T w="extrabold" size={18}>{rupees(payable)}</T>
         </View>
-        <Button title="Continue" disabled={!slot} style={{ flex: 1 }} onPress={book} />
+        <Button title={placing ? 'Booking…' : 'Book collection'} disabled={!slot || placing} style={{ flex: 1 }} onPress={book} />
       </BottomBar>
     </View>
   );
@@ -272,7 +333,14 @@ const SAMPLE_RESULTS = [
   { name: 'Vitamin D (25-OH)', value: '18', unit: 'ng/mL', range: '30 – 100', flag: 'Low' },
 ];
 
-export function ReportViewScreen({ route }: any) {
+export function ReportViewScreen(props: any) {
+  const { bookings } = useStore();
+  const b = bookings.find((x) => x.id === props.route.params.id);
+  // Phase 9 bookings live on the server; their tracking screen opens the real report.
+  return b?.meta.serverId || !b ? <LabTrackingScreen {...props} /> : <DemoReportView {...props} />;
+}
+
+function DemoReportView({ route }: any) {
   const { bookings, user } = useStore();
   const b = bookings.find((x) => x.id === route.params.id);
   if (!b) return null;
@@ -328,6 +396,146 @@ function Summary({ n, label, c, bg }: { n: number; label: string; c: string; bg:
     <View style={{ flex: 1, padding: 12, borderRadius: radius.md, backgroundColor: bg }}>
       <T w="extrabold" size={20} color={c}>{n}</T>
       <T w="semibold" size={12} color={c}>{label}</T>
+    </View>
+  );
+}
+
+/* ---------------------------------------------------------- Live tracking */
+
+const LAB_STEPS = [
+  { title: 'Booked', note: 'Home collection scheduled' },
+  { title: 'Agent assigned', note: 'They’ll call before arriving' },
+  { title: 'Sample collected', note: 'Sealed, single-use kit' },
+  { title: 'Testing', note: 'At the partner lab' },
+  { title: 'Report ready', note: 'Open it here any time' },
+];
+
+export function LabTrackingScreen({ route }: any) {
+  const { updateBooking, notify } = useStore();
+  const id: string = route.params.id;
+  const [b, setB] = useState<LabBooking | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const apply = useCallback(
+    (next: LabBooking) => {
+      setB((prev) => {
+        if (prev && prev.status !== next.status && ['agent_assigned', 'sample_collected', 'report_ready'].includes(next.status)) {
+          notify({ title: LAB_STEP[next.status].title, text: next.code, service: 'lab' });
+        }
+        return next;
+      });
+      updateBooking(next.id, { status: LAB_STEP[next.status].badge, amount: next.totals.total });
+    },
+    [notify, updateBooking],
+  );
+  const load = useCallback(() => labApi.get(id).then(apply).then(() => setError('')).catch((e) => setError(e.message)), [id, apply]);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      const r = await fn();
+      if (r && typeof r === 'object' && 'code' in (r as object)) apply(r as LabBooking);
+      else await load();
+    } catch (e) {
+      Alert.alert('Something went wrong', (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const openReport = () =>
+    act(async () => {
+      const url = await labApi.reportLink(id);
+      await Linking.openURL(url);
+    });
+
+  if (!b) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <AppBar title="Lab booking" />
+        <View style={{ padding: 24, alignItems: 'center' }}>{error ? <T color={colors.redText}>{error}</T> : <ActivityIndicator color={S.fg} />}</View>
+      </View>
+    );
+  }
+  const step = LAB_STEP[b.status];
+  const payDue = b.status !== 'cancelled' && b.payment?.status !== 'paid' && b.paymentMethod === 'online';
+  const prep = [...new Set(b.items.map((i) => i.preparation).filter(Boolean))];
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <AppBar title="Lab booking" subtitle={b.code} />
+      <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 16 }}>
+        <Section>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <View style={{ flex: 1 }}>
+              <T w="extrabold" size={20}>{step.title}</T>
+              <T size={13} color={colors.ink2} style={{ marginTop: 4 }}>{b.slotDate} · {b.slotLabel}</T>
+              {b.status === 'cancelled' && b.cancelReason ? <T size={13} color={colors.redText} style={{ marginTop: 4 }}>{b.cancelReason}</T> : null}
+            </View>
+            <StatusBadge status={step.badge} />
+          </View>
+        </Section>
+
+        {b.hasReport ? (
+          <Section title="Your report">
+            {b.reportNote ? <T size={13} color={colors.ink2} style={{ marginBottom: 10 }} lh={19}>{b.reportNote}</T> : null}
+            <Button title="Open report" icon={<FileText size={18} color={colors.white} />} disabled={busy} onPress={openReport} />
+            <T size={12} color={colors.muted} style={{ marginTop: 8 }}>Opens in your phone’s viewer. Discuss results with your doctor.</T>
+          </Section>
+        ) : null}
+
+        {b.agent ? (
+          <Section title="Collection agent">
+            <InfoRow label={b.agent.name} value={b.agent.phone} />
+          </Section>
+        ) : null}
+
+        {prep.length && ['booked', 'agent_assigned'].includes(b.status) ? (
+          <Section title="Before the collection">
+            {prep.map((p) => <T key={p} size={13} color={colors.ink2} lh={20}>• {p}</T>)}
+          </Section>
+        ) : null}
+
+        {payDue ? (
+          <Section title="Payment">
+            <Button title={`Pay ${rupees(b.totals.total)}`} disabled={busy} onPress={() => act(() => payForBooking('lab', b.id))} />
+          </Section>
+        ) : null}
+
+        {b.status !== 'cancelled' ? (
+          <Section title="Status">
+            <Timeline steps={LAB_STEPS} current={b.status === 'report_ready' ? 5 : step.step} />
+          </Section>
+        ) : null}
+
+        <Section title="Tests">
+          {b.items.map((i) => <InfoRow key={i.test} label={i.name} value={rupees(i.price)} />)}
+          {b.totals.memberDiscount ? <InfoRow label="Member discount" value={'− ' + rupees(b.totals.memberDiscount)} /> : null}
+          {b.totals.collectionFee ? <InfoRow label="Home collection" value={rupees(b.totals.collectionFee)} /> : null}
+          <InfoRow label={b.payment?.status === 'paid' ? 'Paid' : b.paymentMethod === 'cash' ? 'Cash at collection' : 'To pay'} value={rupees(b.totals.total)} bold />
+        </Section>
+
+        {['booked', 'agent_assigned'].includes(b.status) ? (
+          <Section>
+            <Button
+              title="Cancel booking"
+              variant="ghost"
+              disabled={busy}
+              onPress={() =>
+                Alert.alert('Cancel booking?', 'You can cancel until the sample is collected.', [
+                  { text: 'Keep booking', style: 'cancel' },
+                  { text: 'Cancel booking', style: 'destructive', onPress: () => act(() => labApi.cancel(b.id, 'Cancelled by customer')) },
+                ])
+              }
+            />
+          </Section>
+        ) : null}
+      </ScrollView>
     </View>
   );
 }

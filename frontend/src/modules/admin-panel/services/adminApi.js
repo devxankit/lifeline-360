@@ -110,3 +110,125 @@ export const operationsApi = {
   assign: (id, driverId) => unwrap(api.post(`/bookings/ambulance/${id}/assign`, { driverId })),
   cancel: (id, reason) => unwrap(api.post(`/bookings/ambulance/${id}/cancel`, { reason })),
 }
+
+/* ------------------------------------------------------------ Phase 7 */
+
+export const medicineOrdersApi = {
+  list: (params) => unwrap(api.get('/bookings/medicine', { params })),
+  get: (id) => unwrap(api.get(`/bookings/medicine/${id}`)),
+  cancel: (id, reason) => unwrap(api.post(`/bookings/medicine/${id}/cancel`, { reason })),
+  retry: (id) => unwrap(api.post(`/bookings/medicine/${id}/retry`)),
+}
+
+/* ------------------------------------------------------------ Phase 8 */
+
+export const nursingBookingsApi = {
+  list: (params) => unwrap(api.get('/bookings/nursing', { params })),
+  get: (id) => unwrap(api.get(`/bookings/nursing/${id}`)),
+  cancel: (id, reason) => unwrap(api.post(`/bookings/nursing/${id}/cancel`, { reason })),
+  retry: (id) => unwrap(api.post(`/bookings/nursing/${id}/retry`)),
+  moderate: (id, body) => unwrap(api.post(`/bookings/nursing/${id}/review`, body)),
+}
+
+/* ------------------------------------------------------------ Phase 9 */
+
+export const labBookingsApi = {
+  list: (params) => unwrap(api.get('/bookings/lab', { params })),
+  get: (id) => unwrap(api.get(`/bookings/lab/${id}`)),
+  assign: (id, body) => unwrap(api.post(`/bookings/lab/${id}/assign`, body)),
+  collected: (id) => unwrap(api.post(`/bookings/lab/${id}/collected`)),
+  processing: (id) => unwrap(api.post(`/bookings/lab/${id}/processing`)),
+  uploadReport: (id, file, note) => {
+    const body = new FormData()
+    body.append('file', file)
+    if (note) body.append('note', note)
+    return unwrap(api.post(`/bookings/lab/${id}/report`, body))
+  },
+  cash: (id) => unwrap(api.post(`/bookings/lab/${id}/cash`)),
+  cancel: (id, reason) => unwrap(api.post(`/bookings/lab/${id}/cancel`, { reason })),
+  sendToLab: (id, code) => unwrap(api.post(`/bookings/lab/${id}/send-to-lab`, { code })),
+}
+export const doctorAppointmentsApi = {
+  list: (params) => unwrap(api.get('/bookings/doctor', { params })),
+  get: (id) => unwrap(api.get(`/bookings/doctor/${id}`)),
+  close: (id, body) => unwrap(api.post(`/bookings/doctor/${id}/close`, body)),
+  cash: (id) => unwrap(api.post(`/bookings/doctor/${id}/cash`)),
+  cancel: (id, reason) => unwrap(api.post(`/bookings/doctor/${id}/cancel`, { reason })),
+}
+export const bloodRequestsApi = {
+  list: (params) => unwrap(api.get('/bookings/blood', { params })),
+  get: (id) => unwrap(api.get(`/bookings/blood/${id}`)),
+  respond: (id, body) => unwrap(api.post(`/bookings/blood/${id}/respond`, body)),
+  collected: (id) => unwrap(api.post(`/bookings/blood/${id}/collected`)),
+  cancel: (id, reason) => unwrap(api.post(`/bookings/blood/${id}/cancel`, { reason })),
+}
+export const membershipsApi = {
+  list: (params) => unwrap(api.get('/memberships', { params })),
+  cancel: (id, reason) => unwrap(api.post(`/memberships/${id}/cancel`, { reason })),
+}
+
+/* ------------------------------------------------------------ Phase 10 */
+
+const qs = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '')).toString()
+export const notificationsApi = {
+  templates: () => unwrap(api.get('/notification-templates')),
+  updateTemplate: (key, body) => unwrap(api.put(`/notification-templates/${key}`, body)),
+  resetTemplate: (key) => unwrap(api.delete(`/notification-templates/${key}`)),
+  campaigns: (params) => unwrap(api.get('/campaigns', { params })),
+  preview: (body) => unwrap(api.post('/campaigns/preview', body)),
+  send: (body) => unwrap(api.post('/campaigns', body)),
+}
+export const supportApi = {
+  list: (params) => unwrap(api.get('/support/tickets', { params })),
+  get: (id) => unwrap(api.get(`/support/tickets/${id}`)),
+  reply: (id, body) => unwrap(api.post(`/support/tickets/${id}/reply`, body)),
+  update: (id, body) => unwrap(api.patch(`/support/tickets/${id}`, body)),
+}
+export const reportsApi = {
+  summary: (params) => unwrap(api.get('/reports/summary', { params })),
+  /** Same-origin link; the admin cookie authorises the download. */
+  exportUrl: (dataset, params) => `${api.defaults.baseURL}/reports/export/${dataset}?${qs(params)}`,
+}
+/** Partner panels (lab / blood bank staff). */
+export const panelApi = {
+  bloodRequests: (params) => unwrap(api.get('/panel/blood/requests', { params })),
+  bloodRequest: (id) => unwrap(api.get(`/panel/blood/requests/${id}`)),
+  bloodRespond: (id, body) => unwrap(api.post(`/panel/blood/requests/${id}/respond`, body)),
+  bloodCollected: (id) => unwrap(api.post(`/panel/blood/requests/${id}/collected`)),
+  stock: () => unwrap(api.get('/panel/blood/stock')),
+  updateStock: (body) => unwrap(api.put('/panel/blood/stock', body)),
+  labBookings: (params) => unwrap(api.get('/panel/lab/bookings', { params })),
+  labBooking: (id) => unwrap(api.get(`/panel/lab/bookings/${id}`)),
+  labProcessing: (id) => unwrap(api.post(`/panel/lab/bookings/${id}/processing`)),
+  labReport: (id, file, note) => {
+    const body = new FormData()
+    body.append('file', file)
+    if (note) body.append('note', note)
+    return unwrap(api.post(`/panel/lab/bookings/${id}/report`, body))
+  },
+  labReportUrl: (id) => `${api.defaults.baseURL}/panel/lab/bookings/${id}/report`,
+}
+
+/* ------------------------------------------------------------ Phase 6 */
+
+export const commissionApi = {
+  list: () => unwrap(api.get('/commission-rules')),
+  create: (body) => unwrap(api.post('/commission-rules', body)),
+  update: (id, body) => unwrap(api.put(`/commission-rules/${id}`, body)),
+  remove: (id) => unwrap(api.delete(`/commission-rules/${id}`)),
+}
+export const paymentsApi = {
+  list: (params) => unwrap(api.get('/payments', { params })),
+  refund: (id, body) => unwrap(api.post(`/payments/${id}/refund`, body)),
+  balances: (params) => unwrap(api.get('/balances', { params })),
+  ledger: (userId) => unwrap(api.get(`/balances/${userId}`)),
+  adjust: (userId, body) => unwrap(api.post(`/balances/${userId}/adjust`, body)),
+  payouts: (params) => unwrap(api.get('/payouts', { params })),
+  createPayout: (body) => unwrap(api.post('/payouts', body)),
+  markPaid: (id, reference) => unwrap(api.post(`/payouts/${id}/paid`, { reference })),
+  cancelPayout: (id) => unwrap(api.post(`/payouts/${id}/cancel`)),
+}
+export const couponsApi = {
+  ...resource('/coupons'),
+  redemptions: (id) => unwrap(api.get(`/coupons/${id}/redemptions`)),
+}

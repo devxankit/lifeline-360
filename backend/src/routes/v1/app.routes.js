@@ -1,5 +1,16 @@
 import { Router } from 'express'
 import * as ambulance from '../../controllers/app/ambulance.controller.js'
+import * as payments from '../../controllers/app/payments.controller.js'
+import * as medicine from '../../controllers/app/medicine.controller.js'
+import * as nursing from '../../controllers/app/nursing.controller.js'
+import * as lab from '../../controllers/app/lab.controller.js'
+import * as membership from '../../controllers/app/membership.controller.js'
+import * as doctor from '../../controllers/app/doctor.controller.js'
+import { bloodRequestSchema, bookDoctorSchema, createLabSchema, startMembershipSchema } from '../../validation/labSchemas.js'
+import { createNursingSchema, rateSchema } from '../../validation/nursingSchemas.js'
+import { uploadDocument } from '../../middleware/upload.js'
+import { cartSchema, createMedicineOrderSchema, quoteResponseSchema } from '../../validation/medicineSchemas.js'
+import { paymentConfirmSchema, paymentQuoteSchema } from '../../validation/financeSchemas.js'
 import { protect, requireRole } from '../../middleware/authMiddleware.js'
 import { validate } from '../../middleware/validate.js'
 import { ambulanceEstimateSchema, createAmbulanceSchema, reasonSchema } from '../../validation/bookingSchemas.js'
@@ -14,5 +25,52 @@ router.get('/ambulance/bookings', ambulance.list)
 router.get('/ambulance/bookings/:id', ambulance.getOne)
 router.post('/ambulance/bookings/:id/cancel', validate(reasonSchema), ambulance.cancel)
 router.post('/ambulance/bookings/:id/retry', ambulance.retry)
+
+router.post('/medicine/prescriptions', uploadDocument, medicine.uploadPrescription)
+router.post('/medicine/cart', validate(cartSchema), medicine.priceCartPreview)
+router.post('/medicine/orders', validate(createMedicineOrderSchema), medicine.create)
+router.get('/medicine/orders', medicine.list)
+router.get('/medicine/orders/:id', medicine.getOne)
+router.post('/medicine/orders/:id/quote', validate(quoteResponseSchema), medicine.quote)
+router.post('/medicine/orders/:id/cancel', validate(reasonSchema), medicine.cancel)
+router.post('/medicine/orders/:id/retry', medicine.retry)
+router.get('/medicine/orders/:id/prescription', medicine.prescription)
+
+router.get('/nursing/caretakers', nursing.caretakers)
+router.post('/nursing/bookings', validate(createNursingSchema), nursing.create)
+router.get('/nursing/bookings', nursing.list)
+router.get('/nursing/bookings/:id', nursing.getOne)
+router.post('/nursing/bookings/:id/cancel', validate(reasonSchema), nursing.cancel)
+router.post('/nursing/bookings/:id/retry', nursing.retry)
+router.post('/nursing/bookings/:id/rate', validate(rateSchema), nursing.rate)
+
+router.get('/lab/slots', lab.slots)
+router.post('/lab/price', lab.price)
+router.post('/lab/bookings', validate(createLabSchema), lab.create)
+router.get('/lab/bookings', lab.list)
+router.get('/lab/bookings/:id', lab.getOne)
+router.post('/lab/bookings/:id/cancel', validate(reasonSchema), lab.cancel)
+router.get('/lab/bookings/:id/report-link', lab.reportLink)
+
+router.get('/doctors/:code/slots', doctor.slots)
+router.post('/doctor/appointments', validate(bookDoctorSchema), doctor.book)
+router.get('/doctor/appointments', doctor.list)
+router.get('/doctor/appointments/:id', doctor.getOne)
+router.post('/doctor/appointments/:id/cancel', validate(reasonSchema), doctor.cancel)
+
+router.post('/blood/requests', validate(bloodRequestSchema), doctor.createBlood)
+router.get('/blood/requests', doctor.listBlood)
+router.get('/blood/requests/:id', doctor.getBlood)
+router.post('/blood/requests/:id/collected', doctor.collectedBlood)
+router.post('/blood/requests/:id/cancel', validate(reasonSchema), doctor.cancelBlood)
+
+router.get('/membership', membership.mine)
+router.post('/membership', validate(startMembershipSchema), membership.start)
+router.patch('/membership/auto-renew', membership.autoRenew)
+
+router.post('/payments/quote', validate(paymentQuoteSchema), payments.getQuote)
+router.post('/payments/start', validate(paymentQuoteSchema), payments.start)
+router.post('/payments/:id/confirm', validate(paymentConfirmSchema), payments.confirm)
+router.get('/payments', payments.list)
 
 export default router

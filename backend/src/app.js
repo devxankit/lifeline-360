@@ -9,6 +9,7 @@ import cookieParser from 'cookie-parser'
 import { env, isProduction } from './config/env.js'
 import routes from './routes/index.js'
 import { apiLimiter } from './middleware/rateLimiter.js'
+import { sanitizeRequest } from './middleware/sanitize.js'
 import { notFound } from './middleware/notFound.js'
 import { errorHandler } from './middleware/errorHandler.js'
 import { ApiError } from './utils/ApiError.js'
@@ -23,6 +24,8 @@ const app = express()
  */
 app.set('trust proxy', env.trustProxy)
 app.disable('x-powered-by')
+// Plain string query values only (no ?a[$ne]=b objects) — see middleware/sanitize.js.
+app.set('query parser', 'simple')
 
 // --- Security & core middleware ---
 app.use(helmet())
@@ -45,9 +48,18 @@ app.use(
 app.use(compression())
 // Form payloads are small; a tight cap keeps oversized JSON from reaching the
 // parser. Resume uploads bypass this — multer handles multipart separately.
-app.use(express.json({ limit: '100kb' }))
+app.use(
+  express.json({
+    limit: '100kb',
+    // Payment webhooks are signed over the exact bytes received, so keep them.
+    verify: (req, res, buf) => {
+      if (req.originalUrl.startsWith('/api/v1/public/webhooks/')) req.rawBody = Buffer.from(buf)
+    },
+  })
+)
 app.use(express.urlencoded({ extended: true, limit: '100kb' }))
 app.use(cookieParser())
+app.use(sanitizeRequest)
 app.use(morgan(isProduction ? 'combined' : 'dev'))
 
 app.use('/uploads', express.static('public/uploads'))

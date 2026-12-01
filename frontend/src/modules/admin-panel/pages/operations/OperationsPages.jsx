@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { io } from 'socket.io-client'
 import { Radio, RefreshCw } from 'lucide-react'
-import { operationsApi } from '../../services/adminApi'
+import { bloodRequestsApi, doctorAppointmentsApi, labBookingsApi, medicineOrdersApi, nursingBookingsApi, operationsApi } from '../../services/adminApi'
 import { useList } from '../../hooks/useList'
 import { DataTable, SearchBox } from '../../components/common/DataTable'
 import { Alert, Badge, Btn, Card, PageHeader, Tabs, formatDateTime } from '../../components/common/ui'
 import AmbulanceBookingDetail, { AMB_STATUS, AmbStatus, rupees } from '../../components/bookings/AmbulanceBookingDetail'
+import MedicineOrderDetail, { MED_STATUS, MedStatus } from '../../components/bookings/MedicineOrderDetail'
+import NursingBookingDetail, { NUR_STATUS, NurStatus } from '../../components/bookings/NursingBookingDetail'
+import LabBookingDetail, { LAB_STATUS, LabStatus } from '../../components/bookings/LabBookingDetail'
+import DoctorAppointmentDetail, { DOC_STATUS, DocStatus } from '../../components/bookings/DoctorAppointmentDetail'
+import BloodRequestDetail, { BLOOD_STATUS, BloodStatus } from '../../components/bookings/BloodRequestDetail'
 
 const minutesSince = (d) => (d ? Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / 60000)) : null)
 const ago = (d) => {
@@ -129,18 +134,18 @@ export function LiveOperationsPage() {
 
 const SERVICE_TABS = [
   { key: 'ambulance', label: 'Ambulance' },
-  { key: 'medicine', label: 'Medicine', phase: 7 },
-  { key: 'nursing', label: 'Nursing', phase: 8 },
-  { key: 'lab', label: 'Lab', phase: 9 },
-  { key: 'doctor', label: 'Doctor', phase: 9 },
-  { key: 'blood', label: 'Blood', phase: 9 },
+  { key: 'medicine', label: 'Medicine' },
+  { key: 'nursing', label: 'Nursing' },
+  { key: 'lab', label: 'Lab' },
+  { key: 'doctor', label: 'Doctor' },
+  { key: 'blood', label: 'Blood' },
 ]
 
-/** Bookings & orders — one tab per service; ambulance first (Phase 5). */
+/** Bookings & orders — one tab per service (ambulance Phase 5, medicine Phase 7, nursing Phase 8). */
 export function BookingsPage() {
   const [service, setService] = useState('ambulance')
   const [status, setStatus] = useState('')
-  const fetcher = useCallback((q) => operationsApi.list({ ...q, ...(status ? { status } : {}) }), [status])
+  const fetcher = useCallback((q) => ({ medicine: medicineOrdersApi, nursing: nursingBookingsApi, lab: labBookingsApi, doctor: doctorAppointmentsApi, blood: bloodRequestsApi }[service] ?? operationsApi).list({ ...q, ...(status ? { status } : {}) }), [status, service])
   const list = useList(fetcher)
   const [openId, setOpenId] = useState(null)
   const tab = SERVICE_TABS.find((t) => t.key === service)
@@ -157,26 +162,115 @@ export function BookingsPage() {
     ],
     []
   )
+  const medColumns = useMemo(
+    () => [
+      { key: 'code', header: 'Order', render: (o) => (<div><p className="font-medium text-ink-900">{o.code}</p><p className="text-xs text-ink-500">{formatDateTime(o.createdAt)}</p></div>) },
+      { key: 'customer', header: 'Customer', render: (o) => (<div><p>{o.customer?.name || '—'}</p><p className="text-xs text-ink-500 tabular-nums">{o.customer?.phone}</p></div>) },
+      { key: 'items', header: 'Items', render: (o) => <span className="line-clamp-2 max-w-xs">{o.items?.map((i) => `${i.name} ×${i.qty}`).join(', ')}{o.needsPrescription ? ' · Rx' : ''}</span> },
+      { key: 'area', header: 'Deliver to', render: (o) => [o.address?.area, o.address?.city].filter(Boolean).join(', ') || '—' },
+      { key: 'vendor', header: 'Pharmacy', render: (o) => o.vendorSnapshot?.name || '—' },
+      { key: 'total', header: 'Total', render: (o) => `${rupees(o.totals?.total)} · ${o.paymentMethod === 'cod' ? 'COD' : 'Online'}` },
+      { key: 'status', header: 'Status', render: (o) => <MedStatus status={o.status} /> },
+      { key: 'open', header: <span className="sr-only">Open</span>, className: 'text-right', render: (o) => <Btn variant="secondary" onClick={() => setOpenId(o.id)}>Open</Btn> },
+    ],
+    []
+  )
+  const nurColumns = useMemo(
+    () => [
+      { key: 'code', header: 'Booking', render: (b) => (<div><p className="font-medium text-ink-900">{b.code}</p><p className="text-xs text-ink-500">{formatDateTime(b.createdAt)}</p></div>) },
+      { key: 'customer', header: 'Customer', render: (b) => (<div><p>{b.customer?.name || '—'}</p><p className="text-xs text-ink-500 tabular-nums">{b.customer?.phone}</p></div>) },
+      { key: 'service', header: 'Service', render: (b) => (<div><p>{b.service?.name}</p><p className="text-xs text-ink-500">{b.package?.label}</p></div>) },
+      { key: 'patient', header: 'Patient', render: (b) => [b.patient?.name, b.patient?.age != null && `${b.patient.age} yrs`].filter(Boolean).join(', ') || '—' },
+      { key: 'start', header: 'Starts', render: (b) => formatDateTime(b.startAt) },
+      { key: 'caretaker', header: 'Caretaker', render: (b) => b.caretakerSnapshot?.name || '—' },
+      { key: 'amount', header: 'Amount', render: (b) => `${rupees(b.amount)}${b.rating?.stars ? ` · ${b.rating.stars}★` : ''}` },
+      { key: 'status', header: 'Status', render: (b) => <NurStatus status={b.status} /> },
+      { key: 'open', header: <span className="sr-only">Open</span>, className: 'text-right', render: (b) => <Btn variant="secondary" onClick={() => setOpenId(b.id)}>Open</Btn> },
+    ],
+    []
+  )
+  const isMed = service === 'medicine'
+  const isNur = service === 'nursing'
+  const who = (b) => (<div><p>{b.customer?.name || '—'}</p><p className="text-xs text-ink-500 tabular-nums">{b.customer?.phone}</p></div>)
+  const codeCell = (b) => (<div><p className="font-medium text-ink-900">{b.code}</p><p className="text-xs text-ink-500">{formatDateTime(b.createdAt)}</p></div>)
+  const openCol = { key: 'open', header: <span className="sr-only">Open</span>, className: 'text-right', render: (b) => <Btn variant="secondary" onClick={() => setOpenId(b.id)}>Open</Btn> }
+  // Phase 9 tabs: columns, statuses, search hint and detail dialog per service.
+  const EXTRA = {
+    lab: {
+      statuses: LAB_STATUS,
+      search: 'Search code, patient, test, agent',
+      Detail: LabBookingDetail,
+      columns: [
+        { key: 'code', header: 'Booking', render: codeCell },
+        { key: 'customer', header: 'Customer', render: who },
+        { key: 'tests', header: 'Tests', render: (b) => <span className="line-clamp-2 max-w-xs">{b.items?.map((i) => i.name).join(', ')}</span> },
+        { key: 'slot', header: 'Collection', render: (b) => `${b.slotDate} · ${b.slotLabel}` },
+        { key: 'agent', header: 'Agent', render: (b) => b.agent?.name || '—' },
+        { key: 'total', header: 'Total', render: (b) => `${rupees(b.totals?.total)}${b.payment?.status === 'paid' ? ' · paid' : ''}` },
+        { key: 'status', header: 'Status', render: (b) => <LabStatus status={b.status} /> },
+        openCol,
+      ],
+    },
+    doctor: {
+      statuses: DOC_STATUS,
+      search: 'Search code, patient, doctor',
+      Detail: DoctorAppointmentDetail,
+      columns: [
+        { key: 'code', header: 'Appointment', render: codeCell },
+        { key: 'customer', header: 'Customer', render: who },
+        { key: 'doctor', header: 'Doctor', render: (b) => (<div><p>{b.doctor?.name}</p><p className="text-xs text-ink-500">{b.mode === 'video' ? 'Video' : 'Clinic'}</p></div>) },
+        { key: 'when', header: 'When', render: (b) => formatDateTime(b.startAt) },
+        { key: 'total', header: 'Fee', render: (b) => `${rupees(b.total)}${b.payment?.status === 'paid' ? ' · paid' : ''}` },
+        { key: 'status', header: 'Status', render: (b) => <DocStatus status={b.status} /> },
+        openCol,
+      ],
+    },
+    blood: {
+      statuses: BLOOD_STATUS,
+      search: 'Search code, patient, hospital, bank, group',
+      Detail: BloodRequestDetail,
+      columns: [
+        { key: 'code', header: 'Request', render: codeCell },
+        { key: 'customer', header: 'Requester', render: who },
+        { key: 'need', header: 'Needed', render: (b) => (<div><p className="font-medium">{b.units} × {b.group}</p><p className="text-xs text-ink-500">{b.component}</p></div>) },
+        { key: 'urgency', header: 'Urgency', render: (b) => <span className={b.urgency === 'Critical' ? 'font-semibold text-danger' : ''}>{b.urgency}</span> },
+        { key: 'bank', header: 'Bank', render: (b) => b.bank?.name },
+        { key: 'hospital', header: 'Hospital', render: (b) => b.hospital },
+        { key: 'status', header: 'Status', render: (b) => <BloodStatus status={b.status} /> },
+        openCol,
+      ],
+    },
+  }
+  const extra = EXTRA[service]
+  const changeService = (s) => {
+    setService(s)
+    setStatus('')
+    setOpenId(null)
+  }
   return (
     <>
-      <PageHeader title="Bookings & orders" description="Every booking across services. Ambulance is live; the others switch on in later phases." />
-      <Tabs value={service} onChange={setService} tabs={SERVICE_TABS.map((t) => ({ key: t.key, label: t.label }))} />
+      <PageHeader title="Bookings & orders" description="Every booking across services. Every service in one place: ambulance, medicine, nursing, lab, doctor and blood." />
+      <Tabs value={service} onChange={changeService} tabs={SERVICE_TABS.map((t) => ({ key: t.key, label: t.label }))} />
       {tab.phase ? (
         <Card className="px-6 py-14 text-center text-sm text-ink-500">{tab.label} orders arrive in Phase {tab.phase}.</Card>
       ) : (
         <>
           <div className="mb-4 flex flex-wrap gap-2">
-            <SearchBox value={list.search} onChange={list.setSearch} placeholder="Search code, patient, address, driver" />
+            <SearchBox value={list.search} onChange={list.setSearch} placeholder={extra ? extra.search : isMed ? 'Search code, medicine, address, pharmacy' : isNur ? 'Search code, patient, service, caretaker' : 'Search code, patient, address, driver'} />
             <select aria-label="Status" className="h-9 rounded-lg border border-ink-200 bg-white px-2 text-sm" value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">All statuses</option>
               <option value="active">Active now</option>
-              {Object.entries(AMB_STATUS).map(([k, [label]]) => <option key={k} value={k}>{label}</option>)}
+              {isNur ? <option value="reviews">With a review</option> : null}
+              {Object.entries(extra ? extra.statuses : isMed ? MED_STATUS : isNur ? NUR_STATUS : AMB_STATUS).map(([k, [label]]) => <option key={k} value={k}>{label}</option>)}
             </select>
           </div>
-          <DataTable columns={columns} rows={list.rows} loading={list.loading} error={list.error} meta={list.meta} page={list.page} onPage={list.setPage} empty="No bookings yet." />
+          <DataTable columns={extra ? extra.columns : isMed ? medColumns : isNur ? nurColumns : columns} rows={list.rows} loading={list.loading} error={list.error} meta={list.meta} page={list.page} onPage={list.setPage} empty="No bookings yet." />
         </>
       )}
-      {openId ? <AmbulanceBookingDetail id={openId} onClose={() => setOpenId(null)} onChanged={list.reload} /> : null}
+      {openId && isMed ? <MedicineOrderDetail id={openId} onClose={() => setOpenId(null)} onChanged={list.reload} /> : null}
+      {openId && isNur ? <NursingBookingDetail id={openId} onClose={() => setOpenId(null)} onChanged={list.reload} /> : null}
+      {openId && extra ? <extra.Detail id={openId} onClose={() => setOpenId(null)} onChanged={list.reload} /> : null}
+      {openId && !isMed && !isNur && !extra ? <AmbulanceBookingDetail id={openId} onClose={() => setOpenId(null)} onChanged={list.reload} /> : null}
     </>
   )
 }

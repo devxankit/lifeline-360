@@ -22,7 +22,7 @@ export function crudController({ Model, entity, action, searchFields = [], filte
     if (onChange) await onChange()
   }
   const out = (doc) => {
-    const obj = doc.toObject()
+    const obj = doc.toObject({ flattenMaps: true }) // Maps (e.g. blood stock) as plain objects, or JSON shows {}
     obj.id = obj._id
     return obj
   }

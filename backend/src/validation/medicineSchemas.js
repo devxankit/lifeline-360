@@ -1,0 +1,52 @@
+import { z } from 'zod'
+
+const objectId = z.string().regex(/^[a-f\d]{24}$/i)
+const code = z.string().trim().min(1).max(40)
+const cartItem = z.object({ medicine: code, qty: z.coerce.number().int().min(1, 'At least 1').max(20, 'At most 20 of one item') })
+
+export const cartSchema = z.object({
+  items: z.array(cartItem).min(1, 'Your cart is empty').max(50, 'Too many items in one order'),
+})
+
+export const createMedicineOrderSchema = cartSchema.extend({
+  address: z.object({
+    label: z.string().trim().max(40).default(''),
+    line: z.string({ error: 'Enter the delivery address' }).trim().min(5, 'Enter the delivery address').max(300),
+    area: z.string().trim().max(100).default(''),
+    city: z.string({ error: 'Enter the city' }).trim().min(2, 'Enter the city').max(80),
+    pincode: z.string().trim().regex(/^(\d{6})?$/, 'Pincode is 6 digits').default(''),
+    location: z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) }).optional(),
+  }),
+  paymentMethod: z.enum(['cod', 'online']).default('cod'),
+  prescriptionFileId: objectId.optional(),
+  prescriptionNote: z.string().trim().max(300).optional(),
+})
+
+export const quoteResponseSchema = z.object({ accept: z.boolean() })
+
+export const storeStatusSchema = z.object({ open: z.boolean() })
+
+export const vendorItemSchema = z.object({
+  price: z.coerce.number({ error: 'Enter a price' }).int('Whole rupees').min(0),
+  stock: z.coerce.number().int().min(0).max(100000).default(0),
+  lowStockAt: z.coerce.number().int().min(0).max(10000).default(5),
+  inStock: z.boolean().default(true),
+})
+
+export const vendorAcceptSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        medicine: code,
+        unavailable: z.boolean().optional(),
+        price: z.coerce.number().int().min(0).optional(),
+        qty: z.coerce.number().int().min(1).max(20).optional(),
+        substitute: z.string().trim().max(120).optional(),
+      })
+    )
+    .max(50)
+    .optional(),
+})
+
+export const vendorRejectSchema = z.object({ reason: z.string().trim().max(200).default('') })
+export const deliveredSchema = z.object({ cashCollected: z.boolean().optional(), otp: z.string().trim().regex(/^\d{4}$/, 'Enter the 4-digit code') })

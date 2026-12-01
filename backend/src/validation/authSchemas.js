@@ -87,6 +87,7 @@ export const createStaffSchema = z.object({
   phone: z.string().trim().max(20).optional().default(''),
   role: objectId,
   password: strongPassword,
+  scope: z.object({ kind: z.enum(['lab', 'blood_bank']), code: z.string().trim().min(1).max(40) }).nullable().optional(),
 })
 
 export const updateStaffSchema = z
@@ -96,6 +97,7 @@ export const updateStaffSchema = z
     role: objectId,
     status: z.enum(['active', 'disabled']),
     password: strongPassword,
+    scope: z.object({ kind: z.enum(['lab', 'blood_bank']), code: z.string().trim().min(1).max(40) }).nullable(),
   })
   .partial()
 
