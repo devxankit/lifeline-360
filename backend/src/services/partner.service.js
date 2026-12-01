@@ -29,6 +29,9 @@ export async function getOrCreatePartner(user, role) {
 /** A document is expired when its expiry date has passed (computed, so it never goes stale). */
 export const isExpired = (doc) => Boolean(doc?.expiryDate && doc.expiryDate < todayIso())
 
+/** Whether a document of this type can be sent without a photo: only when there is a number or expiry to verify instead. */
+export const photoOptional = (type) => Boolean(type.photoOptional && (type.numberLabel || type.needsExpiry))
+
 /**
  * Every active document type for the role, each with the partner's latest upload.
  * `state` is what the apps show: missing | pending | approved | rejected | expired.
@@ -47,6 +50,7 @@ export async function documentChecklist(partner) {
       description: t.description,
       numberLabel: t.numberLabel,
       needsExpiry: t.needsExpiry,
+      photoOptional: photoOptional(t),
       required: t.required,
       state: !doc ? 'missing' : isExpired(doc) ? 'expired' : doc.status,
       document: doc

@@ -6,6 +6,7 @@
   "description": "Valid HMV / commercial passenger vehicle licence",
   "numberLabel": "Licence number",
   "needsExpiry": true,
+  "photoOptional": true,
   "required": true,
   "active": true,
   "sortOrder": 10
@@ -17,6 +18,7 @@
   "description": "State transport commercial ambulance registration",
   "numberLabel": "Registration number",
   "needsExpiry": true,
+  "photoOptional": true,
   "required": true,
   "active": true,
   "sortOrder": 20
@@ -28,6 +30,7 @@
   "description": "Comprehensive cover including patients in transit",
   "numberLabel": "Policy number",
   "needsExpiry": true,
+  "photoOptional": true,
   "required": true,
   "active": true,
   "sortOrder": 30
@@ -39,6 +42,7 @@
   "description": "Valid emission certificate",
   "numberLabel": "Certificate number",
   "needsExpiry": true,
+  "photoOptional": true,
   "required": true,
   "active": true,
   "sortOrder": 40
@@ -50,6 +54,7 @@
   "description": "Accredited first-aid or emergency medical technician certificate",
   "numberLabel": "Certificate number",
   "needsExpiry": true,
+  "photoOptional": true,
   "required": true,
   "active": true,
   "sortOrder": 50
@@ -61,6 +66,7 @@
   "description": "Background verification from your city police",
   "numberLabel": "Certificate number",
   "needsExpiry": true,
+  "photoOptional": true,
   "required": true,
   "active": true,
   "sortOrder": 60
@@ -72,6 +78,7 @@
   "description": "Retail drug licence from the State Drug Controller",
   "numberLabel": "Licence number",
   "needsExpiry": true,
+  "photoOptional": true,
   "required": true,
   "active": true,
   "sortOrder": 10
@@ -83,6 +90,7 @@
   "description": "GSTIN registration certificate",
   "numberLabel": "GSTIN",
   "needsExpiry": false,
+  "photoOptional": true,
   "required": false,
   "active": true,
   "sortOrder": 20
@@ -94,6 +102,7 @@
   "description": "State Pharmacy Council certificate",
   "numberLabel": "Registration number",
   "needsExpiry": true,
+  "photoOptional": true,
   "required": true,
   "active": true,
   "sortOrder": 30
@@ -116,6 +125,7 @@
   "description": "Aadhaar or PAN card of the proprietor",
   "numberLabel": "ID number",
   "needsExpiry": false,
+  "photoOptional": true,
   "required": true,
   "active": true,
   "sortOrder": 50
@@ -127,6 +137,7 @@
   "description": "GNM, ANM, BSc Nursing or caregiver certificate",
   "numberLabel": "Council registration number",
   "needsExpiry": true,
+  "photoOptional": true,
   "required": true,
   "active": true,
   "sortOrder": 10
@@ -138,6 +149,7 @@
   "description": "Aadhaar, voter ID or passport",
   "numberLabel": "ID number",
   "needsExpiry": false,
+  "photoOptional": true,
   "required": true,
   "active": true,
   "sortOrder": 20
@@ -149,6 +161,7 @@
   "description": "Police clearance certificate from your city",
   "numberLabel": "Certificate number",
   "needsExpiry": true,
+  "photoOptional": true,
   "required": true,
   "active": true,
   "sortOrder": 30

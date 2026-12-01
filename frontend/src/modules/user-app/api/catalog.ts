@@ -1,0 +1,286 @@
+import AsyncStorage from '@/modules/app-kit/native/async-storage';
+import { AppState } from '@/modules/app-kit/rn';
+import { useEffect, useState } from 'react';
+import * as C from '../data/catalog';
+import { api } from './client';
+import { API_URL } from './config';
+
+/**
+ * Loads the catalogue (doctors, medicines, lab tests, nursing, ambulance types,
+ * hospitals, blood banks, membership) and the app's start-up settings from the
+ * backend, which the admin panel manages.
+ *
+ * Screens read the lists exported by data/catalog.ts. Rather than change every
+ * screen, this fills those same lists in place: first from the copy saved on the
+ * phone (instant), then from the server. The splash screen waits for this
+ * (see `catalogReady`) so screens draw with live data. If the server can't be
+ * reached, the built-in demo data in data/catalog.ts stays.
+ */
+
+const CACHE_KEY = 'll.catalog.v1';
+const ORIGIN = API_URL.replace(/\/api\/v1$/, '');
+
+type Snapshot = Record<string, any[]> & { version: string };
+
+/** Start-up settings from /public/bootstrap (service on/off etc.). */
+export const appConfig: {
+  services: Record<string, boolean>;
+  settings: Record<string, unknown>;
+} = { services: {}, settings: {} };
+
+/** True unless the admin switched this service off (Admin → Settings → Services on / off). */
+export const serviceOn = (key: string) => appConfig.services[key] !== false;
+
+const fullUrl = (u?: string) =>
+  !u ? '' : u.startsWith('/') ? `${ORIGIN}${u}` : u;
+const replace = <T>(target: T[], next: T[]) => {
+  if (next.length) target.splice(0, target.length, ...next);
+};
+const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+
+// The built-in lists, kept so local photos, distances and ETAs can be reused for known ids.
+const BUILT_IN = {
+  doctors: new Map(C.doctors.map(d => [d.id, d])),
+  ambulanceTypes: new Map(C.ambulanceTypes.map(a => [a.id, a])),
+  hospitals: new Map(C.hospitals.map(h => [h.id, h])),
+  bloodBanks: new Map(C.bloodBanks.map(b => [b.id, b])),
+};
+
+/** Server shapes → the shapes the screens already use. */
+function apply(s: Snapshot) {
+  replace(
+    C.specialties,
+    s.specialties.map(x => ({ id: x.id, label: x.label, role: x.role })),
+  );
+  replace(
+    C.doctors,
+    s.doctors.map((x): C.Doctor => {
+      const known = BUILT_IN.doctors.get(x.id);
+      return {
+        id: x.id,
+        name: x.name,
+        photo: x.photoUrl ? { uri: fullUrl(x.photoUrl) } : known?.photo,
+        specialty: x.specialty,
+        role: x.role,
+        degree: x.degree,
+        exp: x.experienceYears,
+        rating: Number(x.rating).toFixed(1),
+        reviews: x.reviews,
+        feeClinic: x.feeClinic,
+        feeVideo: x.feeVideo,
+        clinic: x.clinic,
+        area: x.area,
+        distance: known?.distance ?? x.city ?? '',
+        languages: (x.languages || []).join(', '),
+        about: x.about,
+        next: x.availability,
+      };
+    }),
+  );
+  replace(
+    C.medCategories,
+    s['medicine-categories'].map(x => ({
+      id: x.id,
+      label: x.label,
+      tint: { bg: x.tintBg, fg: x.tintFg },
+    })),
+  );
+  replace(
+    C.medicines,
+    s.medicines.map(x => ({
+      id: x.id,
+      name: x.name,
+      pack: x.pack,
+      mrp: x.mrp,
+      price: x.price,
+      rx: x.rx,
+      category: x.category,
+      maker: x.maker,
+      about: x.about,
+    })),
+  );
+  replace(
+    C.labItems,
+    s['lab-tests'].map(x => ({
+      id: x.id,
+      name: x.name,
+      kind: x.kind,
+      tests: x.testsCount,
+      price: x.price,
+      mrp: x.mrp,
+      tat: x.turnaround,
+      sample: x.sample,
+      prep: x.preparation,
+      includes: x.includes,
+    })),
+  );
+  replace(
+    C.labSlots,
+    s['lab-slots'].map(x => x.label),
+  );
+  replace(
+    C.nursingServices,
+    s['nursing-services'].map(x => ({
+      id: x.id,
+      name: x.name,
+      short: x.short,
+      about: x.about,
+      packages: x.packages.map((p: any) => ({
+        id: p.code,
+        label: p.label,
+        price: p.price,
+        note: p.note,
+      })),
+    })),
+  );
+  replace(
+    C.ambulanceTypes,
+    s['ambulance-types'].map(x => ({
+      id: x.id,
+      name: x.name,
+      short: x.short,
+      note: x.note,
+      eta: BUILT_IN.ambulanceTypes.get(x.id)?.eta ?? '—',
+      fare: x.fareMax
+        ? `${rupees(x.fareMin)} – ${x.fareMax.toLocaleString('en-IN')}`
+        : rupees(x.fareMin),
+    })),
+  );
+  replace(
+    C.hospitals,
+    s.hospitals.map(x => ({
+      id: x.id,
+      name: x.name,
+      area: x.area || x.city,
+      distance: BUILT_IN.hospitals.get(x.id)?.distance ?? x.city,
+      ayushman: x.ayushman,
+      emergency: x.emergency24x7,
+    })),
+  );
+  replace(
+    C.bloodBanks,
+    s['blood-banks'].map(x => ({
+      id: x.id,
+      name: x.name,
+      area: x.area || x.city,
+      distance: BUILT_IN.bloodBanks.get(x.id)?.distance ?? x.city,
+      open: x.hours,
+      stock: {
+        ...Object.fromEntries(C.bloodGroups.map(g => [g, 0])),
+        ...x.stock,
+      } as Record<string, number>,
+    })),
+  );
+  replace(
+    C.membershipPlans,
+    s['membership-plans'].map(x => ({
+      id: x.id,
+      name: x.name,
+      note: x.description,
+      price: x.price,
+      featured: x.featured,
+    })),
+  );
+  replace(
+    C.membershipBenefits,
+    s['membership-benefits'].map(x => ({
+      id: x.id,
+      title: x.title,
+      text: x.text,
+    })),
+  );
+}
+
+/** Screens subscribe so they re-render when a fresh catalogue arrives. */
+const listeners = new Set<() => void>();
+let catalogVersion = 0;
+
+function applySafely(s: Snapshot) {
+  try {
+    apply(s);
+    catalogVersion++;
+    listeners.forEach(fn => fn());
+    return true;
+  } catch (e) {
+    console.warn('[catalog] could not apply catalogue', e);
+    return false;
+  }
+}
+
+async function load() {
+  // 1. Last saved copy — instant, works offline.
+  let cachedVersion = '';
+  try {
+    const raw = await AsyncStorage.getItem(CACHE_KEY);
+    if (raw) {
+      const cached = JSON.parse(raw);
+      if (applySafely(cached.catalog)) cachedVersion = cached.catalog.version;
+      Object.assign(appConfig, cached.config ?? {});
+    }
+  } catch {}
+
+  // 2. Fresh copy from the server.
+  try {
+    const [catalog, boot] = await Promise.all([
+      api<{ data: Snapshot }>('GET', '/public/catalog', undefined, false),
+      api<{
+        data: {
+          services: Record<string, boolean>;
+          settings: Record<string, unknown>;
+        };
+      }>('GET', '/public/bootstrap?app=user', undefined, false),
+    ]);
+    const config = {
+      services: boot.data.services,
+      settings: boot.data.settings,
+    };
+    Object.assign(appConfig, config);
+    if (catalog.data.version !== cachedVersion) applySafely(catalog.data);
+    await AsyncStorage.setItem(
+      CACHE_KEY,
+      JSON.stringify({ catalog: catalog.data, config }),
+    );
+  } catch (e) {
+    console.warn(
+      '[catalog] using saved or built-in catalogue:',
+      (e as Error).message,
+    );
+  }
+}
+
+let loading: Promise<void> | null = null;
+
+/** Starts loading once; resolves when done or after `timeoutMs`, whichever is first. */
+export function catalogReady(timeoutMs = 4000): Promise<void> {
+  loading ??= load();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs);
+  });
+  return Promise.race([loading, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Re-fetch the catalogue when the app returns to the foreground, so admin edits show up without a restart. */
+let lastRefresh = Date.now();
+export function refreshCatalog(minGapMs = 5_000) {
+  if (Date.now() - lastRefresh < minGapMs) return;
+  lastRefresh = Date.now();
+  loading = load();
+}
+AppState.addEventListener('change', (state) => {
+  if (state === 'active') refreshCatalog(30_000);
+});
+
+/** Re-fetches on mount and returns a number that changes whenever the catalogue does. */
+export function useCatalogVersion(): number {
+  const [v, setV] = useState(catalogVersion);
+  useEffect(() => {
+    const fn = () => setV(catalogVersion);
+    listeners.add(fn);
+    refreshCatalog();
+    return () => {
+      listeners.delete(fn);
+    };
+  }, []);
+  return v;
+}

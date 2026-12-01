@@ -1,0 +1,27 @@
+{
+  // Editor support for the TypeScript web apps (src/modules/app-kit, user-app,
+  // driver-app, partner-app). Vite compiles .ts/.tsx itself; this file only
+  // gives the editor the "@/…" alias and Vite's types. JS files keep using
+  // jsconfig.json's settings.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "checkJs": false,
+    "strict": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": false,
+    "resolveJsonModule": true,
+    "types": ["vite/client"],
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"]
+    }
+  },
+  "include": ["src"]
+}

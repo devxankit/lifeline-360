@@ -17,6 +17,7 @@ export default function DocumentUploadScreen() {
   const { docId, title } = route.params || {};
   const { kyc, applyKyc } = useDriverStore();
   const item = kyc?.documents.find((d) => d.type === docId);
+  const photoOptional = Boolean(item?.photoOptional);
 
   const [file, setFile] = useState<PickedFile | null>(null);
   const [docNumber, setDocNumber] = useState(item?.document?.number || '');
@@ -38,7 +39,7 @@ export default function DocumentUploadScreen() {
   };
 
   const handleSave = async () => {
-    if (!file) {
+    if (!file && !photoOptional) {
       setErrors({ file: 'Add a photo of the document' });
       return;
     }
@@ -64,11 +65,16 @@ export default function DocumentUploadScreen() {
       <AppBar title={item?.title || title || 'Document'} />
       <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: safeBottom + 24 }} keyboardShouldPersistTaps="handled">
         <T w="extrabold" size={20} style={{ marginBottom: 4 }}>
-          Upload Document Photo
+          {photoOptional ? 'Upload Document' : 'Upload Document Photo'}
         </T>
-        <T size={13} color={colors.muted} style={{ marginBottom: 16 }}>
+        <T size={13} color={colors.muted} style={{ marginBottom: photoOptional ? 6 : 16 }}>
           {item?.description || 'Make sure the text is clearly visible and the whole document is in the frame.'}
         </T>
+        {photoOptional ? (
+          <T size={13} color={colors.muted} style={{ marginBottom: 16 }}>
+            The photo is optional. You can send just the details below.
+          </T>
+        ) : null}
         {item?.document?.rejectionReason && item.state === 'rejected' ? (
           <T size={13} color={colors.redText} style={{ marginBottom: 12 }}>
             Rejected: {item.document.rejectionReason}
@@ -105,6 +111,7 @@ export default function DocumentUploadScreen() {
                 </View>
                 <T w="bold" size={14} color={colors.ink}>
                   {item?.document ? 'Take a new photo' : 'Tap to add a photo'}
+                  {photoOptional ? ' (optional)' : ''}
                 </T>
                 <T size={12} color={colors.muted} style={{ marginTop: 2 }}>
                   Camera or gallery · up to 5 MB
@@ -130,7 +137,7 @@ export default function DocumentUploadScreen() {
           </T>
         ) : null}
         <View style={{ height: 16 }} />
-        <Button title="Upload for Verification" loading={busy} disabled={!item} onPress={handleSave} />
+        <Button title={file || !photoOptional ? 'Upload for Verification' : 'Save without photo'} loading={busy} disabled={!item} onPress={handleSave} />
       </ScrollView>
     </View>
   );

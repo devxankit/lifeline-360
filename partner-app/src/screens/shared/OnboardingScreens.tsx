@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Image, KeyboardAvoidingView, Linking, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
-import { AlertTriangle, CheckCircle2, ChevronRight, Clock3, FileText, PhoneCall, ShieldCheck } from 'lucide-react-native';
+import { AlertTriangle, CheckCircle2, ChevronRight, Clock3, FileText, ShieldCheck } from 'lucide-react-native';
 import { AppBar, Badge, BottomBar, Button, Chip, Field, T, colors, radius } from '../../ui';
 import { usePartnerStore } from '../../store/PartnerStore';
 import { useKyc } from '../../store/useKyc';
@@ -299,7 +299,8 @@ export function DocumentUploadScreen() {
   if (!doc) return null;
 
   const expiryError = doc.needsExpiry ? expiryProblem(expiry) : null;
-  const valid = Boolean(file) && (!doc.numberLabel || num.trim().length >= 4) && !expiryError;
+  const photoOptional = Boolean(doc.photoOptional);
+  const valid = (Boolean(file) || photoOptional) && (!doc.numberLabel || num.trim().length >= 4) && !expiryError;
 
   const pick = async () => {
     const picked = await pickDocumentPhoto();
@@ -307,7 +308,7 @@ export function DocumentUploadScreen() {
   };
 
   const save = async () => {
-    if (!file) return;
+    if (!valid) return;
     setBusy(true);
     setErrors({});
     try {
@@ -328,6 +329,11 @@ export function DocumentUploadScreen() {
         <T size={13} color={colors.muted} lh={19}>
           {doc.description}. Make sure the text is readable and nothing is cut off.
         </T>
+        {photoOptional ? (
+          <T size={13} color={colors.muted} lh={19}>
+            The photo is optional. You can send just the details below.
+          </T>
+        ) : null}
         {doc.state === 'rejected' && doc.document?.rejectionReason ? (
           <T size={13} color={colors.redText} lh={19}>
             Rejected: {doc.document.rejectionReason}
@@ -343,7 +349,7 @@ export function DocumentUploadScreen() {
             </View>
           </Pressable>
         ) : (
-          <CaptureTile captured={false} onCapture={pick} label={doc.type === 'shop' || doc.type === 'photo' ? 'Take photo' : 'Take photo of the document'} />
+          <CaptureTile captured={false} onCapture={pick} label={doc.type === 'shop' || doc.type === 'photo' ? 'Take photo' : photoOptional ? 'Take photo of the document (optional)' : 'Take photo of the document'} />
         )}
         {errors.file ? (
           <T size={12} color={colors.redText}>
@@ -372,7 +378,7 @@ export function DocumentUploadScreen() {
         ) : null}
       </ScrollView>
       <BottomBar>
-        <Button title="Upload document" disabled={!valid} loading={busy} onPress={save} style={{ flex: 1 }} />
+        <Button title={file || !photoOptional ? 'Upload document' : 'Save without photo'} disabled={!valid} loading={busy} onPress={save} style={{ flex: 1 }} />
       </BottomBar>
     </KeyboardAvoidingView>
   );
@@ -447,18 +453,6 @@ export function KycPendingScreen() {
             ))}
           </View>
         ) : null}
-
-        <Pressable onPress={() => Linking.openURL('tel:1800360911')} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 28, padding: 14, borderRadius: radius.md, backgroundColor: colors.surface2 }}>
-          <PhoneCall size={18} color={colors.teal} />
-          <View style={{ flex: 1 }}>
-            <T w="bold" size={14}>
-              Partner support
-            </T>
-            <T size={12} color={colors.muted}>
-              1800 360 911 · 8 AM to 10 PM
-            </T>
-          </View>
-        </Pressable>
       </ScrollView>
     </View>
   );

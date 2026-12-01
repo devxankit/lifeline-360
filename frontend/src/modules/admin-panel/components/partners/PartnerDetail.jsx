@@ -90,7 +90,7 @@ function DocumentRow({ item, canReview, onReview, busy }) {
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
   const doc = item.document
-  const url = doc ? partnersApi.fileUrl(doc.fileId) : null
+  const url = doc?.fileId ? partnersApi.fileUrl(doc.fileId) : null // no fileId = sent without a photo
   const [label, tone] = DOC_STATE[item.state]
   return (
     <li className="rounded-lg border border-ink-200 p-3">
@@ -99,10 +99,10 @@ function DocumentRow({ item, canReview, onReview, busy }) {
           href={url || undefined}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label={doc ? `Open ${item.title}` : undefined}
+          aria-label={url ? `Open ${item.title}` : undefined}
           className="flex h-16 w-20 shrink-0 items-center justify-center overflow-hidden rounded-md bg-ink-100"
         >
-          {doc ? <Thumb key={url} url={url} /> : <FileText className="text-ink-300" />}
+          {url ? <Thumb key={url} url={url} /> : <FileText className="text-ink-300" />}
         </a>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -112,7 +112,7 @@ function DocumentRow({ item, canReview, onReview, busy }) {
           </div>
           {doc ? (
             <p className="mt-0.5 text-xs text-ink-500">
-              {[item.numberLabel && doc.number && `${item.numberLabel}: ${doc.number}`, doc.expiryDate && `Expires ${formatDate(doc.expiryDate)}`, `Uploaded ${formatDateTime(doc.uploadedAt)}`]
+              {[item.numberLabel && doc.number && `${item.numberLabel}: ${doc.number}`, doc.expiryDate && `Expires ${formatDate(doc.expiryDate)}`, !url && 'No photo', `Uploaded ${formatDateTime(doc.uploadedAt)}`]
                 .filter(Boolean)
                 .join(' · ')}
             </p>
@@ -123,7 +123,7 @@ function DocumentRow({ item, canReview, onReview, busy }) {
         </div>
         {doc ? (
           <div className="flex gap-1">
-            <Btn variant="ghost" icon={ExternalLink} onClick={() => window.open(url, '_blank', 'noopener')} aria-label={`Open ${item.title} in a new tab`} />
+            {url ? <Btn variant="ghost" icon={ExternalLink} onClick={() => window.open(url, '_blank', 'noopener')} aria-label={`Open ${item.title} in a new tab`} /> : null}
             {canReview && doc.status !== 'approved' ? <Btn variant="secondary" icon={Check} loading={busy} onClick={() => onReview(item.type, { decision: 'approve' })}>Approve</Btn> : null}
             {canReview && doc.status !== 'rejected' ? <Btn variant="secondary" icon={X} onClick={() => setRejecting((r) => !r)}>Reject</Btn> : null}
           </div>

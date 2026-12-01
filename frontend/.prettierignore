@@ -2,3 +2,9 @@ node_modules
 dist
 coverage
 package-lock.json
+
+# Web versions of the mobile apps: ported line-for-line from user-app/, driver-app/
+# and partner-app/ (their own formatting), so changes there can be diffed and copied over.
+src/modules/user-app
+src/modules/driver-app
+src/modules/partner-app

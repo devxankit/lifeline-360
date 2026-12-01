@@ -1,0 +1,121 @@
+import { PermissionsAndroid, Platform } from '@/modules/app-kit/rn';
+import Geolocation from '@/modules/app-kit/native/geolocation';
+import { io, type Socket } from 'socket.io-client';
+import { api, loadSession } from './client';
+import { API_URL } from './config';
+
+/**
+ * Ambulance booking and live tracking for the User app (Phase 5),
+ * against /api/v1/app/ambulance plus Socket.IO for instant updates.
+ */
+
+export type AmbulanceStatus = 'searching' | 'accepted' | 'arrived' | 'on_board' | 'reached' | 'completed' | 'cancelled' | 'no_driver';
+export type LatLng = { lat: number; lng: number };
+
+export type AmbulanceBooking = {
+  id: string;
+  code: string;
+  status: AmbulanceStatus;
+  ambulanceType: string;
+  ambulanceTypeName: string;
+  pickup: { address: string; landmark?: string; location?: LatLng };
+  hospital: { code?: string; name: string; address?: string; location?: LatLng };
+  distanceKm?: number;
+  fare: { estimate: number; min: number; max: number; final?: number };
+  patient: { name?: string; condition?: string };
+  driver: { name: string; plate?: string; vehicleModel?: string } | null;
+  driverLocation: (LatLng & { at: string }) | null;
+  payment: { status: 'due' | 'paid'; method?: 'online' | 'cash'; amount?: number; discount?: number } | null;
+  cancelReason?: string;
+  createdAt: string;
+};
+
+export type TypeEstimate = { id: string; name: string; short: string; note: string; estimate: number; min: number; max: number };
+export type DriverPosition = LatLng & { at: string; etaMinutes: number | null; distanceKm: number | null };
+
+export const ambulanceApi = {
+  estimate: (hospital?: string, pickupLocation?: LatLng) =>
+    api<{ data: { distanceKm: number | null; types: TypeEstimate[] } }>('POST', '/app/ambulance/estimate', { hospital, pickupLocation }).then((r) => r.data),
+  create: (body: {
+    ambulanceType: string;
+    hospital?: string;
+    pickup: { address: string; landmark?: string; location?: LatLng };
+    patient?: { name?: string; condition?: string };
+  }) => api<{ data: AmbulanceBooking }>('POST', '/app/ambulance/bookings', body).then((r) => r.data),
+  get: (id: string) => api<{ data: AmbulanceBooking }>('GET', `/app/ambulance/bookings/${id}`).then((r) => r.data),
+  cancel: (id: string, reason = '') => api<{ data: AmbulanceBooking }>('POST', `/app/ambulance/bookings/${id}/cancel`, { reason }).then((r) => r.data),
+  retry: (id: string) => api<{ data: AmbulanceBooking }>('POST', `/app/ambulance/bookings/${id}/retry`).then((r) => r.data),
+};
+
+/* ------------------------------------------------------------- live */
+
+let socket: Socket | null = null;
+
+function getSocket() {
+  if (!socket) {
+    socket = io(API_URL.replace(/\/api\/v1$/, ''), {
+      path: '/api/socket.io',
+      transports: ['websocket'],
+      auth: (cb) => {
+        loadSession().then((s) => cb({ token: s?.accessToken }));
+      },
+    });
+    // A refused connection usually means an expired token: refresh it through the API, then reconnect.
+    socket.on('connect_error', () => {
+      api('GET', '/auth/me').catch(() => {});
+    });
+  }
+  return socket;
+}
+
+/**
+ * Follows one booking: status changes and the driver's position.
+ * Also polls every 10 s, so the screen stays right if the socket drops.
+ * Returns a function that stops following.
+ */
+export function followBooking(id: string, onBooking: (b: AmbulanceBooking) => void, onDriver: (p: DriverPosition) => void) {
+  const s = getSocket();
+  const watch = () => s.emit('booking:watch', id);
+  const handleBooking = (b: AmbulanceBooking) => {
+    if (b.id === id) onBooking(b);
+  };
+  s.on('connect', watch);
+  s.on('booking:update', handleBooking);
+  s.on('driver:location', onDriver);
+  if (s.connected) watch();
+  const poll = setInterval(() => {
+    ambulanceApi.get(id).then(onBooking).catch(() => {});
+  }, 10000);
+  ambulanceApi.get(id).then(onBooking).catch(() => {});
+  return () => {
+    clearInterval(poll);
+    s.emit('booking:unwatch', id);
+    s.off('connect', watch);
+    s.off('booking:update', handleBooking);
+    s.off('driver:location', onDriver);
+  };
+}
+
+/* ---------------------------------------------------------------- GPS */
+
+/** One location fix for the pickup point. Resolves null if refused or unavailable (booking still works). */
+export async function currentLocation(): Promise<LatLng | null> {
+  if (Platform.OS === 'android') {
+    const ok = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION, {
+      title: 'Use your location?',
+      message: 'So the nearest ambulance reaches you. Your location is shared only with the driver on this trip.',
+      buttonPositive: 'Allow',
+    });
+    if (ok !== PermissionsAndroid.RESULTS.GRANTED) return null;
+  }
+  return new Promise((resolve) => {
+    Geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+    );
+  });
+}
+
+/** Rupees: "₹1,200". */
+export const rupees = (n?: number) => (n == null ? '—' : `₹${n.toLocaleString('en-IN')}`);

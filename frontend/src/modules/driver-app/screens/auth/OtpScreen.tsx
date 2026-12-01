@@ -1,0 +1,109 @@
+import React, { useEffect, useState } from 'react';
+import { Pressable } from '@/modules/app-kit/rn';
+import { View, StyleSheet, ScrollView } from '@/modules/app-kit/rn';
+import { useNavigation, useRoute } from '@/modules/app-kit/navigation';
+import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
+import { KeyRound, ShieldAlert } from 'lucide-react';
+import { AppBar, Button, Card, Field } from '../../components/ui';
+import T from '../../components/T';
+import { colors } from '../../theme';
+import { useDriverStore } from '../../store/DriverStore';
+import { authApi } from '../../api/auth';
+import { ApiError } from '../../api/client';
+
+export default function OtpScreen() {
+  const { bottom: safeBottom } = useSafeAreaInsets();
+  const nav = useNavigation<any>();
+  const route = useRoute<any>();
+  const insets = useSafeAreaInsets();
+  const { verifyOtp } = useDriverStore();
+  const phone: string = route.params?.phone;
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [left, setLeft] = useState<number>(route.params?.resendAfter ?? 30);
+
+  useEffect(() => {
+    if (left <= 0) return;
+    const t = setTimeout(() => setLeft((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [left]);
+
+  const handleVerify = async () => {
+    if (code.length < 6) {
+      setError('Enter 6-digit verification code');
+      return;
+    }
+    setBusy(true);
+    try {
+      const status = await verifyOtp(phone, code);
+      const next = !status.isOnboarded ? 'DriverDetails' : status.kycStatus !== 'approved' ? 'KycPending' : 'MainTabs';
+      nav.reset({ index: 0, routes: [{ name: next }] });
+    } catch (e) {
+      const err = e as ApiError;
+      setError(err.fieldErrors?.code || err.message);
+      setCode('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resend = async () => {
+    setError('');
+    try {
+      const { data } = await authApi.sendOtp(phone);
+      setLeft(data.resendAfter);
+    } catch (e) {
+      setError((e as ApiError).message);
+    }
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.white }}>
+      <AppBar title="Verify Phone" />
+      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: safeBottom + 24 }}>
+        <T w="extrabold" size={22} style={{ marginBottom: 6 }}>
+          Enter OTP Code
+        </T>
+        <T size={14} color={colors.muted} style={{ marginBottom: 24 }}>
+          We sent a 6-digit verification code to +91 {phone}.
+        </T>
+
+        <Field
+          label="Verification Code"
+          placeholder="6-digit OTP"
+          keyboardType="number-pad"
+          maxLength={6}
+          value={code}
+          onChangeText={(t) => {
+            setCode(t);
+            setError('');
+          }}
+          error={error}
+        />
+
+        <View style={{ height: 12 }} />
+        <Button title="Verify & Proceed" loading={busy} onPress={handleVerify} />
+
+        <View style={{ flexDirection: 'row', justifyContent: 'center', marginTop: 18, gap: 6 }}>
+          <T size={13} color={colors.muted}>
+            Didn’t get it?
+          </T>
+          {left > 0 ? (
+            <T w="semibold" size={13} color={colors.muted}>
+              Resend in 0:{String(left).padStart(2, '0')}
+            </T>
+          ) : (
+            <Pressable onPress={resend}>
+              <T w="bold" size={13} color={colors.teal}>
+                Resend code
+              </T>
+            </Pressable>
+          )}
+        </View>
+
+      </ScrollView>
+    </View>
+  );
+}
+

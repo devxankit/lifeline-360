@@ -873,8 +873,18 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
             return;
           case 'UPSERT_MEDICINE': {
             const m = a.medicine;
+            const stockFields = { price: m.price, stock: m.stock, lowStockAt: m.lowStockAt, inStock: m.inStock };
+            const details = { name: m.name, maker: m.maker, pack: m.pack, category: m.category, mrp: m.mrp, rx: m.rx };
+            const existing = s.catalogue.find((x) => x.id === m.id);
+            if (!existing) {
+              // A new medicine gets its code from the server and waits for Lifeline 360's approval.
+              const added = await vendorApi.addMedicine({ ...details, ...stockFields });
+              localDispatch({ type: 'UPSERT_MEDICINE', medicine: added });
+              Alert.alert('Sent for approval', `${added.name} is in your catalogue. Customers can order it once Lifeline 360 approves it.`);
+              return;
+            }
             localDispatch(a);
-            const saved = await vendorApi.updateItem(m.id, { price: m.price, stock: m.stock, lowStockAt: m.lowStockAt, inStock: m.inStock });
+            const saved = await vendorApi.updateItem(m.id, existing.pending ? { ...stockFields, ...details } : stockFields);
             localDispatch({ type: 'UPSERT_MEDICINE', medicine: { ...m, ...saved } });
             return;
           }

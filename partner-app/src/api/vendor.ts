@@ -95,13 +95,19 @@ export function orderFromServer(o: ServerOrder): VendorOrder {
 }
 
 export type ServerCatalogue = { categories: { id: string; label: string }[]; items: (Medicine & { stocked: boolean })[] };
+type StockFields = Pick<Medicine, 'price' | 'stock' | 'lowStockAt' | 'inStock'>;
+type MedicineDetails = Pick<Medicine, 'name' | 'maker' | 'pack' | 'category' | 'mrp' | 'rx'>;
 
 export const vendorApi = {
   store: () => api<{ data: { open: boolean; status: string } }>('GET', '/partner/vendor/store').then((r) => r.data),
   setStore: (open: boolean) => api<{ data: { open: boolean } }>('POST', '/partner/vendor/store', { open }).then((r) => r.data),
   catalogue: () => api<{ data: ServerCatalogue }>('GET', '/partner/vendor/catalogue').then((r) => r.data),
-  updateItem: (code: string, body: { price: number; stock: number; lowStockAt: number; inStock: boolean }) =>
-    api<{ data: { id: string; price: number; stock: number; lowStockAt: number; inStock: boolean } }>('PUT', `/partner/vendor/catalogue/${code}`, body).then((r) => r.data),
+  /** Adds a medicine that isn't in the catalogue yet; customers see it once Lifeline 360 approves it. */
+  addMedicine: (body: MedicineDetails & StockFields) =>
+    api<{ data: Medicine & { stocked: boolean } }>('POST', '/partner/vendor/catalogue', body).then((r) => r.data),
+  /** Price and stock. Details are only saved on this pharmacy's own medicine while it waits for approval. */
+  updateItem: (code: string, body: StockFields & Partial<MedicineDetails>) =>
+    api<{ data: Medicine & { stocked: boolean } }>('PUT', `/partner/vendor/catalogue/${code}`, body).then((r) => r.data),
   orders: () => api<{ data: ServerOrder[] }>('GET', '/partner/vendor/orders').then((r) => r.data.map(orderFromServer)),
   accept: (id: string, items?: ItemEdit[]) => api<{ data: ServerOrder }>('POST', `/partner/vendor/orders/${id}/accept`, { items }).then((r) => orderFromServer(r.data)),
   requote: (id: string, items: ItemEdit[]) => api<{ data: ServerOrder }>('POST', `/partner/vendor/orders/${id}/quote`, { items }).then((r) => orderFromServer(r.data)),

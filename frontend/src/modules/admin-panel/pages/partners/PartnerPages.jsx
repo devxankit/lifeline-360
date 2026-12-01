@@ -51,24 +51,26 @@ function PartnerTable({ params, empty, showRole }) {
   )
 }
 
+const STATUS_TABS = ['approved', 'pending', 'rejected', 'draft', 'suspended']
+// Medicine vendors have no "Needs changes" tab; sent-back pharmacies still show under All
+// and in KYC queue → Sent back.
+const HIDDEN_STATUS_TABS = { vendor: ['rejected'] }
+
 /** Drivers & fleet / Medicine vendors / Nurses & caretakers. */
 export function PartnersPage({ role, title, description }) {
   const [status, setStatus] = useState('')
   const params = { role, ...(status ? { status } : {}) }
+  const statusTabs = STATUS_TABS.filter((s) => !HIDDEN_STATUS_TABS[role]?.includes(s))
   return (
     <>
       <PageHeader title={title} description={description} />
-      <Tabs
-        value={status}
-        onChange={setStatus}
-        tabs={[{ key: '', label: 'All' }, ...['approved', 'pending', 'rejected', 'draft', 'suspended'].map((s) => ({ key: s, label: STATUS[s][0] }))]}
-      />
+      <Tabs value={status} onChange={setStatus} tabs={[{ key: '', label: 'All' }, ...statusTabs.map((s) => ({ key: s, label: STATUS[s][0] }))]} />
       <PartnerTable key={`${role}-${status}`} params={params} empty="Nobody here yet." />
     </>
   )
 }
 
-const EMPTY_TYPE = { role: 'driver', code: '', title: '', description: '', numberLabel: '', needsExpiry: false, required: true, active: true, sortOrder: 0 }
+const EMPTY_TYPE = { role: 'driver', code: '', title: '', description: '', numberLabel: '', needsExpiry: false, photoOptional: false, required: true, active: true, sortOrder: 0 }
 
 function DocTypesManager() {
   const { can } = useAdminAuth()
@@ -89,7 +91,14 @@ function DocTypesManager() {
   }
   const columns = [
     { key: 'title', header: 'Document', render: (r) => (<div><p className="font-medium text-ink-900">{r.title}</p><p className="text-xs text-ink-500">{r.description}</p></div>) },
-    { key: 'asks', header: 'Asks for', render: (r) => [r.numberLabel || null, r.needsExpiry ? 'Expiry date' : null].filter(Boolean).join(' · ') || 'File only' },
+    {
+      key: 'asks',
+      header: 'Asks for',
+      render: (r) => {
+        const asks = [r.numberLabel || null, r.needsExpiry ? 'Expiry date' : null].filter(Boolean)
+        return asks.length ? [...asks, r.photoOptional ? 'Photo optional' : null].filter(Boolean).join(' · ') : 'File only'
+      },
+    },
     { key: 'req', header: '', render: (r) => <div className="flex gap-1">{r.required ? <Badge tone="blue">Required</Badge> : <Badge>Optional</Badge>}{!r.active ? <Badge>Off</Badge> : null}</div> },
     { key: 'code', header: 'Code', render: (r) => <code className="text-xs text-ink-600">{r.code}</code> },
     {
@@ -136,6 +145,12 @@ function DocTypesManager() {
             <Field label="Display order" type="number" value={ed.form.sortOrder} onChange={ed.set('sortOrder')} />
           </div>
           <Switch label="Ask for an expiry date" checked={ed.form.needsExpiry} onChange={ed.set('needsExpiry')} />
+          <Switch
+            label="Photo optional"
+            description="Partners can send just the number or expiry date. Has no effect when neither is asked for."
+            checked={ed.form.photoOptional}
+            onChange={ed.set('photoOptional')}
+          />
           <Switch label="Required before approval" checked={ed.form.required} onChange={ed.set('required')} />
           <Switch label="Active" description="Switched-off documents are no longer asked for." checked={ed.form.active} onChange={ed.set('active')} />
         </div>

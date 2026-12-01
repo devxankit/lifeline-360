@@ -1,0 +1,77 @@
+import React, { useState } from 'react';
+import { View, ScrollView } from '@/modules/app-kit/rn';
+import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
+import { useNavigation } from '@/modules/app-kit/navigation';
+import { AppBar, Button, Field } from '../../components/ui';
+import T from '../../components/T';
+import { colors } from '../../theme';
+import { useDriverStore } from '../../store/DriverStore';
+import { partnerApi } from '../../api/partner';
+import { ApiError } from '../../api/client';
+
+export default function DriverDetailsScreen() {
+  const { bottom: safeBottom } = useSafeAreaInsets();
+  const nav = useNavigation<any>();
+  const { profile, kyc, applyKyc } = useDriverStore();
+  const p = kyc?.partner;
+
+  const [name, setName] = useState(p?.displayName || profile.name || '');
+  const [email, setEmail] = useState(p?.details?.email ?? profile.email ?? '');
+  const [exp, setExp] = useState(String(p?.details?.experienceYears ?? profile.experienceYears ?? ''));
+  const [city, setCity] = useState(p?.city || '');
+  const [area, setArea] = useState(p?.area || '');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const handleNext = async () => {
+    setBusy(true);
+    setErrors({});
+    setMessage('');
+    try {
+      applyKyc(
+        await partnerApi.updateProfile({
+          displayName: name.trim(),
+          city: city.trim(),
+          area: area.trim(),
+          details: { ...(p?.details || {}), email: email.trim(), experienceYears: Number(exp) || 0 },
+        }),
+      );
+      nav.navigate('VehicleDetails');
+    } catch (e) {
+      const err = e as ApiError;
+      setErrors(err.fieldErrors || {});
+      setMessage(err.fieldErrors ? '' : err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.white }}>
+      <AppBar title="Personal Details (Step 1/3)" />
+      <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: safeBottom + 24 }} keyboardShouldPersistTaps="handled">
+        <T w="extrabold" size={20} style={{ marginBottom: 4 }}>
+          Driver Information
+        </T>
+        <T size={13} color={colors.muted} style={{ marginBottom: 20 }}>
+          Enter your legal name as on your driving licence.
+        </T>
+
+        <Field label="Full Legal Name" value={name} onChangeText={setName} error={errors.displayName} autoCapitalize="words" />
+        <Field label="Email Address (optional)" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" error={errors['details.email']} />
+        <Field label="Ambulance Driving Experience (Years)" value={exp} onChangeText={(t) => setExp(t.replace(/\D/g, ''))} keyboardType="numeric" error={errors['details.experienceYears']} />
+        <Field label="City / Base Station" value={city} onChangeText={setCity} error={errors.city} />
+        <Field label="Area (optional)" value={area} onChangeText={setArea} error={errors.area} />
+
+        {message ? (
+          <T size={13} color={colors.redText} style={{ marginTop: 8 }}>
+            {message}
+          </T>
+        ) : null}
+        <View style={{ height: 16 }} />
+        <Button title="Continue to Vehicle Details" loading={busy} onPress={handleNext} />
+      </ScrollView>
+    </View>
+  );
+}

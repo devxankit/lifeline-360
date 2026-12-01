@@ -95,6 +95,11 @@ function MedicineRow({ m, onPress, onToggle }: { m: Medicine; onPress: () => voi
         <T size={12} color={colors.muted} numberOfLines={1}>
           {m.pack} · {m.maker}
         </T>
+        {m.pending ? (
+          <T w="semibold" size={11.5} color={colors.amberText} numberOfLines={1}>
+            Waiting for Lifeline 360 approval
+          </T>
+        ) : null}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
           <T w="bold" size={13}>
             {rupees(m.price)}
@@ -161,6 +166,7 @@ export function MedicineFormScreen() {
         lowStockAt: Number(lowAt) || 0,
         rx,
         inStock: inStock && s > 0,
+        pending: existing?.pending,
       },
     });
     nav.goBack();
@@ -172,6 +178,15 @@ export function MedicineFormScreen() {
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: colors.white }}>
       <AppBar title={existing ? 'Edit medicine' : 'Add medicine'} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14 }}>
+        {!existing || existing.pending ? (
+          <View style={{ backgroundColor: colors.amberSoft, borderRadius: radius.md, padding: 12 }}>
+            <T size={12.5} color={colors.amberText} lh={18}>
+              {existing
+                ? 'Waiting for Lifeline 360 approval. You can still correct the details until it’s approved.'
+                : 'New medicines are checked by Lifeline 360 before customers can see them. Your price and stock are saved now.'}
+            </T>
+          </View>
+        ) : null}
         <Field label="Medicine name" placeholder="e.g. Dolo 650 Tablet" value={name} onChangeText={setName} />
         <View style={{ flexDirection: 'row', gap: 12 }}>
           <Field label="Manufacturer" value={maker} onChangeText={setMaker} style={{ flex: 1 }} />

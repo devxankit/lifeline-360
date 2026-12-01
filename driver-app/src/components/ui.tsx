@@ -112,6 +112,8 @@ export function AppBar({
   const bg = transparent ? 'transparent' : dark ? colors.navy : colors.white;
   const textColor = dark ? colors.white : colors.ink;
   const subColor = dark ? colors.navyMuted : colors.muted;
+  // A screen opened with reset() is the only one in the stack: hide Back instead of firing an unhandled GO_BACK.
+  const back = onBack ?? (nav.canGoBack() ? () => nav.canGoBack() && nav.goBack() : undefined);
 
   return (
     <View
@@ -122,9 +124,13 @@ export function AppBar({
         borderBottomColor: dark ? colors.navyLine : colors.line,
       }}>
       <View style={{ height: 56, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 }}>
-        <IconButton label="Back" onPress={onBack ?? (() => nav.goBack())} dark={dark}>
-          <ArrowLeft size={22} color={textColor} />
-        </IconButton>
+        {back ? (
+          <IconButton label="Back" onPress={back} dark={dark}>
+            <ArrowLeft size={22} color={textColor} />
+          </IconButton>
+        ) : (
+          <View style={{ width: 12 }} />
+        )}
         <View style={{ flex: 1, paddingRight: 8 }}>
           {title ? (
             <T w="bold" size={17} color={textColor} numberOfLines={1}>

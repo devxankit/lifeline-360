@@ -82,6 +82,8 @@ export interface Medicine {
   lowStockAt: number;
   rx: boolean;
   inStock: boolean;
+  /** Added by this pharmacy; customers see it once Lifeline 360 approves it. */
+  pending?: boolean;
 }
 
 export interface OrderItem {

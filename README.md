@@ -56,7 +56,8 @@ files from the original template.
 
 ```text
 ├── backend/                 Starter Express REST API & MongoDB models
-├── frontend/                Public marketing and services website (Vite + React)
+├── frontend/                Website, Master Admin panel (/admin) and the web versions of
+│                            the three apps: User (/app), Driver (/driver), Partner (/partner)
 ├── user-app/                Lifeline 360 Customer Native Mobile App (React Native CLI)
 ├── driver-app/              Lifeline 360 Ambulance & Driver Native Mobile App (React Native CLI)
 │   ├── src/                 Theme, store, emergency workflow, navigation, screens

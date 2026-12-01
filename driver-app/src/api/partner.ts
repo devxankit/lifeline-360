@@ -19,13 +19,15 @@ export type ChecklistItem = {
   description: string;
   numberLabel: string;
   needsExpiry: boolean;
+  /** The number / expiry alone is accepted; the photo can be skipped. */
+  photoOptional?: boolean;
   required: boolean;
   state: DocState;
   document: null | {
     id: string;
     number: string;
     expiryDate: string; // YYYY-MM-DD
-    fileId: string;
+    fileId: string | null; // null = sent without a photo
     status: 'pending' | 'approved' | 'rejected';
     rejectionReason: string;
     uploadedAt: string;
@@ -63,12 +65,12 @@ export const partnerApi = {
   submit: () => api<{ data: PartnerState }>('POST', '/partner/submit').then((r) => r.data),
 
   /** Multipart upload (fetch, not the JSON helper). Retries once with a refreshed token. */
-  async uploadDocument(type: string, file: PickedFile, fields: { number?: string; expiryDate?: string }): Promise<PartnerState> {
+  async uploadDocument(type: string, file: PickedFile | null, fields: { number?: string; expiryDate?: string }): Promise<PartnerState> {
     const send = async () => {
       const session = await loadSession();
       if (!session) throw new ApiError('Please sign in again.', 401, 'NO_SESSION');
       const body = new FormData();
-      body.append('file', file as any);
+      if (file) body.append('file', file as any);
       if (fields.number) body.append('number', fields.number);
       if (fields.expiryDate) body.append('expiryDate', fields.expiryDate);
       let res: Response;

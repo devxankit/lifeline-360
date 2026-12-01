@@ -28,6 +28,73 @@ npm run smoke    # renders every route and checks one <h1> per page
 | `/faqs`                     | Searchable FAQs                                                                                    |
 | `/privacy-policy`, `/terms` | Legal pages (drafts, see below)                                                                    |
 
+## Web apps: User (`/app`), Driver (`/driver`), Partner (`/partner`)
+
+The three mobile apps also run in the browser, with the same screens, flows and
+look. On phones they fill the screen; on tablets and desktops they show the same
+phone layout in a centred column. Each loads only when its URL is opened.
+
+| Path         | App                                      | Signs in as           |
+| ------------ | ---------------------------------------- | --------------------- |
+| `/app/*`     | User app (customers); `/user` also works | `customer`            |
+| `/driver/*`  | Driver / ambulance app                   | `driver`              |
+| `/partner/*` | Partner app (pharmacies + caretakers)    | `vendor`, `caretaker` |
+
+Every screen has its own URL (e.g. `/app/medicine-store`,
+`/app/doctor-profile?id=d13`). The browser back button moves back one screen.
+Opening a link runs the app's splash (session check) first, then opens the
+screen. Each app keeps its own session (`ll.user|driver|partner.session.v1` in
+localStorage), so one browser can be signed in to all three. In development the
+seeded demo numbers `90000 00001`–`00004` sign in with the dev OTP from
+`backend/.env`.
+
+**How they're built.** The screens are the mobile apps' own source, ported
+file for file (`src/modules/user-app`, `driver-app`, `partner-app`). They import
+a small web kit, `src/modules/app-kit`, which provides the same components and
+APIs as React Native:
+
+- `rn/`: View, Text, Pressable, ScrollView, FlatList, Image, TextInput, Switch,
+  Modal, Alert, Animated, PanResponder and the rest, rendered as DOM elements
+  with React Native's layout rules (numbers are pixels, `flex: 1`, shadows,
+  transforms).
+- `navigation/`: stack and bottom-tab navigation with React Navigation's API
+  (`navigate`, `goBack`, `reset`, focus events), on top of React Router.
+- `native/`: web versions of the device features. AsyncStorage uses
+  localStorage, the image picker uses the file chooser (the camera on phones),
+  geolocation uses `navigator.geolocation`, keep-awake uses the Screen Wake
+  Lock API, and Razorpay uses Checkout.js (same order and signature flow).
+- `svg.tsx`, `safe-area.tsx`, `AppFrame.tsx` (phone column + alert dialogs),
+  plus the Plus Jakarta Sans fonts.
+
+**Keeping them in sync with the mobile apps.** After a screen changes in a
+mobile app, copy it over:
+
+```bash
+node scripts/port-native-app.mjs user-app screens/home.tsx   # one file
+node scripts/port-native-app.mjs driver-app                  # whole app
+```
+
+The script rewrites imports for the web kit and converts images. The handful of
+files with web-only edits (`api/config.ts`, `api/client.ts`, the upload helpers,
+`navigation/RootNavigator.tsx`) are skipped. Port those by hand. Prettier
+ignores the three app folders, so they stay line-for-line comparable with the
+mobile sources.
+
+**Browser limits.**
+
+- Dispatch offers (Driver) and new-order or booking alerts (Partner) arrive only
+  while the tab is open. Mobile browsers pause GPS and sockets when the phone
+  locks or the tab is in the background, so drivers on duty should use the
+  Android app.
+- Alerts vibrate on Android browsers. Everywhere else they play a chime, once
+  the person has tapped the page at least once.
+- Location, the camera and wake lock need HTTPS in production (localhost is
+  fine).
+- Push notifications are not wired for the web yet. That needs FCM web setup
+  and `platform: 'web'` in the backend's device registration.
+- If the apps are served from a different domain than the API, add that origin
+  to the backend's `CLIENT_URL`.
+
 ## Structure
 
 Each product area is a module under `src/modules`. The public website is the

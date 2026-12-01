@@ -104,6 +104,28 @@ r = await j('PUT', '/partner/vendor/catalogue/m1', { price: 999, stock: 5 }, T(v
 r = await j('PUT', '/partner/vendor/catalogue/m5', { price: 950, stock: 3 }, T(v1)); ok('vendor stocks new item', r.s === 200 && r.b.data.inStock, r.b)
 r = await j('PUT', '/partner/vendor/catalogue/zzz', { price: 1 }, T(v1)); ok('non-catalogue item refused', r.s === 404)
 
+// a pharmacy adds a medicine the catalogue doesn't have: hidden from customers until an admin approves it
+r = await j('GET', '/partner/vendor/catalogue', null, T(v1)); const medCat = r.b.data.categories[0].id
+const NEW_MED = { name: 'Zincovit Tablet', maker: 'Apex Labs', pack: 'Strip of 15 tablets', category: medCat, mrp: 110, price: 99, stock: 12, lowStockAt: 3, inStock: true, rx: false }
+const pubHas = async (code) => ((await j('GET', '/public/catalog/medicines')).b.data || []).some((x) => x.id === code || x.code === code)
+r = await j('POST', '/partner/vendor/catalogue', { ...NEW_MED, category: 'no-such-cat' }, T(v1)); ok('new medicine needs a real category', r.s === 422 && r.b.fieldErrors?.category, r.b)
+r = await j('POST', '/partner/vendor/catalogue', { ...NEW_MED, price: 120 }, T(v1)); ok('new medicine price above MRP rejected', r.s === 422 && r.b.fieldErrors?.price, r.b)
+r = await j('POST', '/partner/vendor/catalogue', NEW_MED, T(v1)); const added = r.b.data
+ok('pharmacy adds a medicine, waiting for approval', r.s === 201 && added?.pending === true && added.stocked && added.price === 99 && added.stock === 12, r.b)
+r = await j('POST', '/partner/vendor/catalogue', { ...NEW_MED, name: 'zincovit tablet' }, T(v1)); ok('same medicine twice refused', r.s === 409, r.b)
+r = await j('GET', '/partner/vendor/catalogue', null, T(v1)); ok('it shows in that pharmacy’s catalogue', r.b.data.items.some((x) => x.id === added.id && x.pending))
+r = await j('GET', '/partner/vendor/catalogue', null, T(v2)); ok('other pharmacies don’t see it yet', !r.b.data.items.some((x) => x.id === added.id))
+ok('customers don’t see it yet', !(await pubHas(added.id)))
+r = await j('POST', '/app/medicine/cart', { items: [{ medicine: added.id, qty: 1 }] }, T(cust)); ok('customers can’t order it yet', r.s === 422 || r.s === 404, r.b)
+r = await j('PUT', `/partner/vendor/catalogue/${added.id}`, { price: 95, stock: 10, name: 'Zincovit Tablets' }, T(v1)); ok('pharmacy can correct it while waiting', r.s === 200 && r.b.data.name === 'Zincovit Tablets' && r.b.data.price === 95, r.b)
+r = await j('PUT', `/partner/vendor/catalogue/${added.id}`, { price: 90 }, T(v2)); ok('other pharmacy can’t stock it yet', r.s === 404, r.b)
+r = await A('GET', '/catalog/medicines?active=false'); const pendingRow = (r.b.data || []).find((x) => x.code === added.id)
+ok('admin sees it hidden, with the pharmacy name', pendingRow && pendingRow.active === false && pendingRow.addedByName, r.b.data)
+const { id: _id, createdAt: _c, updatedAt: _u, addedBy: _a, addedByName: _n, __v: _v, ...pendingBody } = pendingRow
+r = await A('PUT', `/catalog/medicines/${pendingRow.id}`, { ...pendingBody, active: true }); ok('admin approves it', r.s === 200, r.b)
+ok('customers see it after approval', await pubHas(added.id))
+r = await j('PUT', `/partner/vendor/catalogue/${added.id}`, { price: 95, stock: 10, name: 'Renamed by pharmacy' }, T(v1)); ok('after approval only admins change the details', r.s === 200 && r.b.data.name === 'Zincovit Tablets' && r.b.data.pending === false, r.b)
+
 // admin
 r = await A('GET', '/bookings/medicine?status=active'); ok('admin list', r.s === 200 && Array.isArray(r.b.data), r.b)
 r = await A('GET', `/bookings/medicine/${o1.id}`); ok('admin detail has commission + offers', r.b.data?.totals?.commission >= 0 && r.b.data.offers?.length >= 1, r.b.data?.totals)

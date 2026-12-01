@@ -71,6 +71,10 @@ export const Medicine = model(
     rx: { type: Boolean, default: false },
     about: { type: String, default: '' },
     imageUrl: { type: String, default: '' },
+    // Set when a pharmacy added it from the Partner app. It is saved hidden (active: false)
+    // and customers see it once an admin switches it on in Catalogue → Medicines.
+    addedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    addedByName: { type: String, default: '' }, // the pharmacy's name, for the admin list
   },
   (s) => s.index({ name: 'text', maker: 'text' })
 )

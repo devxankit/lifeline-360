@@ -26,11 +26,32 @@ export const quoteResponseSchema = z.object({ accept: z.boolean() })
 
 export const storeStatusSchema = z.object({ open: z.boolean() })
 
+const medName = z.string({ error: 'Enter the medicine name' }).trim().min(2, 'Enter the medicine name').max(160)
+const medText = z.string().trim().max(100)
+const medMrp = z.coerce.number({ error: 'Enter the MRP' }).int('Whole rupees').min(1, 'Enter the MRP').max(1_000_000)
+
 export const vendorItemSchema = z.object({
   price: z.coerce.number({ error: 'Enter a price' }).int('Whole rupees').min(0),
   stock: z.coerce.number().int().min(0).max(100000).default(0),
   lowStockAt: z.coerce.number().int().min(0).max(10000).default(5),
   inStock: z.boolean().default(true),
+  // Details are only applied to the pharmacy's own medicine while it waits for approval.
+  name: medName.optional(),
+  maker: medText.optional(),
+  pack: medText.optional(),
+  category: code.optional(),
+  mrp: medMrp.optional(),
+  rx: z.boolean().optional(),
+})
+
+/** A pharmacy adding a medicine that isn't in the catalogue yet. */
+export const vendorMedicineSchema = vendorItemSchema.extend({
+  name: medName,
+  maker: medText.default(''),
+  pack: medText.default(''),
+  category: z.string({ error: 'Pick a category' }).trim().min(1, 'Pick a category').max(40),
+  mrp: medMrp,
+  rx: z.boolean().default(false),
 })
 
 export const vendorAcceptSchema = z.object({

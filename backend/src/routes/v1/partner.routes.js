@@ -7,7 +7,7 @@ import * as vendorCtl from '../../controllers/partner/vendor.controller.js'
 import * as ct from '../../controllers/partner/caretaker.controller.js'
 import { availabilitySchema, availableSchema, checkInSchema, completeSchema, declineSchema, shiftSchema } from '../../validation/nursingSchemas.js'
 import { validate } from '../../middleware/validate.js'
-import { deliveredSchema, storeStatusSchema, vendorAcceptSchema, vendorItemSchema, vendorRejectSchema } from '../../validation/medicineSchemas.js'
+import { deliveredSchema, storeStatusSchema, vendorAcceptSchema, vendorItemSchema, vendorMedicineSchema, vendorRejectSchema } from '../../validation/medicineSchemas.js'
 
 /**
  * Driver app and Partner app (vendor / caretaker): profile, bank, KYC documents.
@@ -28,6 +28,7 @@ router.get('/earnings', earnings)
 router.get('/vendor/store', vendorCtl.getStore)
 router.post('/vendor/store', validate(storeStatusSchema), vendorCtl.setStore)
 router.get('/vendor/catalogue', vendorCtl.catalogue)
+router.post('/vendor/catalogue', validate(vendorMedicineSchema), vendorCtl.addMedicine)
 router.put('/vendor/catalogue/:code', validate(vendorItemSchema), vendorCtl.updateItem)
 router.get('/vendor/orders', vendorCtl.orders)
 router.post('/vendor/orders/:id/accept', validate(vendorAcceptSchema), vendorCtl.accept)

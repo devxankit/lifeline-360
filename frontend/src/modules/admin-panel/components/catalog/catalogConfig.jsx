@@ -55,8 +55,20 @@ export const CATALOG_CONFIG = {
   },
   medicines: {
     noun: 'Medicine',
-    filters: [{ key: 'category', label: 'Category', ref: 'medicine-categories' }, { key: 'rx', label: 'Prescription', options: [{ value: 'true', label: 'Needs Rx' }, { value: 'false', label: 'No Rx' }] }],
-    columns: [thumb('imageUrl'), { key: 'name', header: 'Medicine', render: nameCell('name', (r) => [r.maker, r.pack].filter(Boolean).join(' · ')) }, { key: 'price', header: 'Price / MRP', render: (r) => `${rupees(r.price)} / ${rupees(r.mrp)}` }, { key: 'rx', header: 'Rx', render: (r) => (r.rx ? <Badge tone="amber">Rx</Badge> : null) }, codeCol],
+    filters: [
+      { key: 'category', label: 'Category', ref: 'medicine-categories' },
+      { key: 'rx', label: 'Prescription', options: [{ value: 'true', label: 'Needs Rx' }, { value: 'false', label: 'No Rx' }] },
+      { key: 'active', label: 'Status', options: [{ value: 'true', label: 'Live' }, { value: 'false', label: 'Hidden / awaiting approval' }] },
+    ],
+    columns: [
+      thumb('imageUrl'),
+      { key: 'name', header: 'Medicine', render: nameCell('name', (r) => [r.maker, r.pack, r.addedByName && `Added by ${r.addedByName}`].filter(Boolean).join(' · ')) },
+      { key: 'price', header: 'Price / MRP', render: (r) => `${rupees(r.price)} / ${rupees(r.mrp)}` },
+      { key: 'rx', header: 'Rx', render: (r) => (r.rx ? <Badge tone="amber">Rx</Badge> : null) },
+      // Pharmacy-added medicines are saved hidden; switching them to Live approves them.
+      { key: 'approval', header: '', render: (r) => (r.addedBy && !r.active ? <Badge tone="blue">Awaiting approval</Badge> : null) },
+      codeCol,
+    ],
     fields: [
       { key: 'name', label: 'Name' },
       { key: 'category', label: 'Category', type: 'select', ref: 'medicine-categories' },

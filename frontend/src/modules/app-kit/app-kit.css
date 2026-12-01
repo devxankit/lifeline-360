@@ -1,0 +1,549 @@
+/* ---------------------------------------------------------------------------
+ * Lifeline 360 web apps (User /app, Driver /driver, Partner /partner).
+ *
+ * The apps keep their own look (teal, Plus Jakarta Sans), separate from the
+ * website's blue theme: everything here is scoped under .ll-shell.
+ * ------------------------------------------------------------------------- */
+
+@font-face {
+  font-family: 'PlusJakartaSans-Regular';
+  src: url('./fonts/PlusJakartaSans-Regular.ttf') format('truetype');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'PlusJakartaSans-Medium';
+  src: url('./fonts/PlusJakartaSans-Medium.ttf') format('truetype');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'PlusJakartaSans-SemiBold';
+  src: url('./fonts/PlusJakartaSans-SemiBold.ttf') format('truetype');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'PlusJakartaSans-Bold';
+  src: url('./fonts/PlusJakartaSans-Bold.ttf') format('truetype');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'PlusJakartaSans-ExtraBold';
+  src: url('./fonts/PlusJakartaSans-ExtraBold.ttf') format('truetype');
+  font-display: swap;
+}
+
+/* ---- Page + phone-width app column ---- */
+
+.ll-shell {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  background: #dfe7e4;
+  background-image:
+    radial-gradient(1200px 600px at 20% 0%, #e9f5f2 0%, transparent 60%),
+    radial-gradient(900px 500px at 100% 100%, #e6ecf5 0%, transparent 60%);
+  font-family:
+    'PlusJakartaSans-Regular',
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  color: #1c2340;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overscroll-behavior: none;
+}
+
+.ll-device {
+  position: relative;
+  width: 100%;
+  max-width: 430px;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #f4f6f5;
+  isolation: isolate;
+}
+
+@media (min-width: 600px) {
+  .ll-device {
+    box-shadow:
+      0 0 0 1px rgba(28, 35, 64, 0.06),
+      0 24px 60px rgba(28, 35, 64, 0.18);
+  }
+}
+
+.ll-overlay-root {
+  position: absolute;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+}
+.ll-overlay-root > * {
+  pointer-events: auto;
+}
+
+/* ---- Building blocks (same defaults as the phone layout engine) ---- */
+
+.ll-shell .rn-view {
+  align-items: stretch;
+  border: 0 solid black;
+  box-sizing: border-box;
+  display: flex;
+  flex-basis: auto;
+  flex-direction: column;
+  flex-shrink: 0;
+  list-style: none;
+  margin: 0;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  position: relative;
+  text-decoration: none;
+  z-index: 0;
+}
+
+.ll-shell .rn-pressable {
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  outline: none;
+}
+.ll-shell .rn-pressable:focus-visible,
+.ll-shell .rn-switch:focus-visible {
+  outline: 2px solid #128078;
+  outline-offset: 2px;
+}
+
+.ll-shell .rn-pe-box-none > * {
+  pointer-events: auto;
+}
+
+.ll-shell .rn-text {
+  border: 0 solid black;
+  box-sizing: border-box;
+  color: black;
+  display: block;
+  font-size: 14px;
+  margin: 0;
+  padding: 0;
+  position: relative;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+.ll-shell .rn-text-nested {
+  display: inline;
+  white-space: inherit;
+}
+
+.ll-shell .rn-scroll {
+  flex-grow: 1;
+  flex-shrink: 1;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(28, 35, 64, 0.18) transparent;
+}
+.ll-shell .rn-scroll-h {
+  flex-direction: row;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.ll-shell .rn-scroll-content-h {
+  flex-direction: row;
+}
+.ll-shell .rn-noscrollbar {
+  scrollbar-width: none;
+}
+.ll-shell .rn-noscrollbar::-webkit-scrollbar {
+  display: none;
+}
+.ll-shell .rn-snap > .rn-scroll-content > * {
+  scroll-snap-align: start;
+}
+.ll-shell .rn-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.ll-shell .rn-image {
+  display: block;
+  max-width: none;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border: 0 solid black;
+}
+
+.ll-shell .rn-input {
+  appearance: none;
+  border: 0 solid black;
+  background: transparent;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 14px;
+  color: inherit;
+  margin: 0;
+  padding: 0;
+  outline: none;
+  min-width: 0;
+  border-radius: 0;
+}
+.ll-shell .rn-input::placeholder {
+  color: var(--ph, #9aa0b4);
+  opacity: 1;
+}
+.ll-shell .rn-textarea {
+  resize: none;
+  line-height: 1.4;
+}
+
+.ll-shell .rn-switch {
+  position: relative;
+  width: 46px;
+  height: 26px;
+  border-radius: 13px;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.18s ease;
+}
+.ll-shell .rn-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.18s ease;
+}
+
+.ll-shell .rn-spinner {
+  display: block;
+  box-sizing: border-box;
+  border-style: solid;
+  border-radius: 50%;
+  animation: ll-spin 0.75s linear infinite;
+}
+@keyframes ll-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ll-shell .rn-modal {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ll-shell .rn-modal-fade {
+  animation: ll-fade-in 0.2s ease both;
+}
+.ll-shell .rn-modal-slide {
+  animation: ll-slide-up 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.ll-shell .rn-modal-closing.rn-modal-fade {
+  animation: ll-fade-out 0.2s ease both;
+}
+.ll-shell .rn-modal-closing.rn-modal-slide {
+  animation: ll-slide-down 0.22s ease both;
+}
+
+/* ---- Navigation: stacked screens, tabs, transitions ---- */
+
+.ll-stack {
+  position: relative;
+  flex: 1 1 0%;
+  overflow: hidden;
+}
+.ll-screen,
+.ll-tab-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ll-screen > .rn-view:only-child,
+.ll-tab-screen > .rn-view:only-child {
+  flex: 1 1 0%;
+}
+.ll-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+.ll-tabs {
+  flex: 1 1 0%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.ll-tab-content {
+  position: relative;
+  flex: 1 1 0%;
+  overflow: hidden;
+}
+
+.ll-enter-slide_from_right {
+  animation: ll-slide-in-right 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  box-shadow: -8px 0 24px rgba(28, 35, 64, 0.08);
+}
+.ll-leave-slide_from_right {
+  animation: ll-slide-out-right 0.26s cubic-bezier(0.4, 0, 0.6, 1) both;
+}
+.ll-enter-slide_from_left {
+  animation: ll-slide-in-left 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.ll-leave-slide_from_left {
+  animation: ll-slide-out-left 0.26s ease both;
+}
+.ll-enter-slide_from_bottom {
+  animation: ll-slide-up 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.ll-leave-slide_from_bottom {
+  animation: ll-slide-down 0.26s ease both;
+}
+.ll-enter-fade {
+  animation: ll-fade-in 0.22s ease both;
+}
+.ll-leave-fade {
+  animation: ll-fade-out 0.2s ease both;
+}
+.ll-enter-fade_from_bottom {
+  animation: ll-fade-up 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.ll-leave-fade_from_bottom {
+  animation: ll-fade-down 0.22s ease both;
+}
+
+@keyframes ll-slide-in-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes ll-slide-out-right {
+  from {
+    transform: none;
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes ll-slide-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes ll-slide-out-left {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes ll-slide-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes ll-slide-down {
+  from {
+    transform: none;
+  }
+  to {
+    transform: translateY(100%);
+  }
+}
+@keyframes ll-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes ll-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes ll-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8%);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ll-fade-down {
+  to {
+    opacity: 0;
+    transform: translateY(8%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ll-shell [class*='ll-enter-'],
+  .ll-shell [class*='ll-leave-'],
+  .ll-shell .rn-modal {
+    animation-duration: 1ms !important;
+  }
+}
+
+/* ---- Native-style alert dialog ---- */
+
+.ll-alert-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(11, 27, 43, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  animation: ll-fade-in 0.16s ease both;
+  z-index: 2000;
+}
+.ll-alert {
+  outline: none;
+  width: 100%;
+  max-width: 320px;
+  background: #fff;
+  border-radius: 16px;
+  padding: 22px 20px 12px;
+  box-shadow: 0 18px 48px rgba(11, 27, 43, 0.28);
+  animation: ll-pop 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.ll-alert-title {
+  font-family: 'PlusJakartaSans-Bold', system-ui, sans-serif;
+  font-size: 17px;
+  color: #1c2340;
+  margin: 0;
+}
+.ll-alert-message {
+  font-family: 'PlusJakartaSans-Regular', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  color: #4a5170;
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+}
+.ll-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 14px;
+}
+.ll-alert-actions.stacked {
+  flex-direction: column;
+  align-items: stretch;
+}
+.ll-alert-btn {
+  font-family: 'PlusJakartaSans-Bold', system-ui, sans-serif;
+  font-size: 14px;
+  letter-spacing: 0.2px;
+  color: #128078;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  text-align: right;
+}
+.ll-alert-actions.stacked .ll-alert-btn {
+  text-align: center;
+}
+.ll-alert-btn:hover {
+  background: #e6f5f2;
+}
+.ll-alert-btn.cancel {
+  color: #646a88;
+}
+.ll-alert-btn.destructive {
+  color: #d13238;
+}
+.ll-alert-btn.destructive:hover {
+  background: #fdecec;
+}
+.ll-alert-btn:focus-visible {
+  outline: 2px solid #128078;
+  outline-offset: 1px;
+}
+@keyframes ll-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---- Screen error fallback ---- */
+
+.ll-screen-error {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px;
+  text-align: center;
+  font-family: 'PlusJakartaSans-Regular', system-ui, sans-serif;
+}
+.ll-screen-error-title {
+  font-family: 'PlusJakartaSans-Bold', system-ui, sans-serif;
+  font-size: 17px;
+  color: #1c2340;
+  margin: 0;
+}
+.ll-screen-error-text {
+  font-size: 14px;
+  color: #646a88;
+  margin: 0;
+}
+.ll-screen-error-btn {
+  margin-top: 8px;
+  height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 12px;
+  background: #128078;
+  color: #fff;
+  font-family: 'PlusJakartaSans-Bold', system-ui, sans-serif;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+/* ---- Boot loader ---- */
+
+.ll-boot {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

@@ -56,6 +56,24 @@ for (const t of ['dl', 'pharmacist']) await upload(vt, t, { number: 'N-1', expir
 await upload(vt, 'shop', {}); await upload(vt, 'id', { number: 'ABCDE1234F' })
 r = await j('POST', '/partner/submit', null, T(vt)); ok('vendor submits without optional GST', r.b.data?.partner.status === 'pending', r.b)
 
+// ---------- caretaker: certificates can go without a photo, the profile photo can't
+const nt = await signIn('9400000005', 'partner', 'caretaker')
+const noPhoto = async (t, type, fields) => {
+  const fd = new FormData(); for (const [k, v] of Object.entries(fields)) fd.append(k, v)
+  const r = await fetch(B + '/partner/documents/' + type, { method: 'POST', headers: T(t), body: fd }); return { s: r.status, b: await r.json() }
+}
+const docOf = (r, type) => r.b.data?.documents.find(d => d.type === type)
+r = await j('GET', '/partner/me', null, T(nt)); ok('caretaker certificates are photo-optional', ['cert', 'id', 'police'].every(c => docOf(r, c)?.photoOptional) && docOf(r, 'photo')?.photoOptional === false, r.b)
+r = await j('GET', '/partner/me', null, T(vt)); ok('pharmacy documents are photo-optional except the shop photo', ['dl', 'gst', 'pharmacist', 'id'].every(c => docOf(r, c)?.photoOptional) && docOf(r, 'shop')?.photoOptional === false, r.b)
+r = await noPhoto(nt, 'cert', { number: 'KNC-12345', expiryDate: future }); ok('certificate saved without a photo', r.s === 201 && docOf(r, 'cert').state === 'pending' && docOf(r, 'cert').document.fileId === null, r.b)
+r = await noPhoto(nt, 'id', { expiryDate: future }); ok('number still required without a photo', r.s === 422 && r.b.fieldErrors.number, r.b)
+r = await noPhoto(nt, 'photo', { number: '' }); ok('profile photo still needs a photo', r.s === 422 && r.b.fieldErrors.file, r.b)
+r = await j('GET', '/partner/me', null, T(dt2)); ok('driver documents are all photo-optional', r.b.data.documents.length === 6 && r.b.data.documents.every(d => d.photoOptional), r.b)
+r = await noPhoto(dt2, 'dl', { number: 'KA0120210012345', expiryDate: future }); ok('driver licence saved without a photo', r.s === 201 && docOf(r, 'dl').document.fileId === null, r.b)
+r = await upload(nt, 'police', { number: 'PCC-1', expiryDate: future }); const pccFile = docOf(r, 'police')?.document.fileId
+r = await noPhoto(nt, 'police', { number: 'PCC-2', expiryDate: future })
+f = await fetch(B + '/partner/files/' + pccFile, { headers: T(nt) }); ok('re-sending without a photo removes the old one', r.s === 201 && pccFile && docOf(r, 'police').document.fileId === null && f.status === 404, r.b)
+
 // ---------- admin
 r = await j('POST', '/admin/auth/login', { email: 'admin@lifeline360.in', password: 'Admin@123456' }); ok('admin login', r.s === 200)
 r = await A('GET', '/dashboard'); ok('dashboard kycPending=2', r.b.data.kycPending === 2, r.b.data)

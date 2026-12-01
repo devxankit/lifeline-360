@@ -96,6 +96,17 @@ export async function seedDatabase() {
     await KycDocType.insertMany(docs)
     console.log(`✅ KYC document types loaded: ${docs.length}`)
   }
+  // Certificates can be sent with just their number. Only fills types never set, so a choice
+  // made later in Admin → Document types is kept. Photo-only types (profile/shop photo) are left out.
+  const PHOTO_OPTIONAL = {
+    driver: ['dl', 'rc', 'insurance', 'puc', 'first_aid', 'police'],
+    caretaker: ['cert', 'id', 'police'],
+    vendor: ['dl', 'gst', 'pharmacist', 'id'],
+  }
+  for (const [role, codes] of Object.entries(PHOTO_OPTIONAL)) {
+    const r = await KycDocType.updateMany({ role, code: { $in: codes }, photoOptional: { $exists: false } }, { $set: { photoOptional: true } })
+    if (r.modifiedCount) console.log(`✅ Photo made optional on ${r.modifiedCount} ${role} document types`)
+  }
 
   // Phase 9: doctors saved before consulting hours existed get the defaults stored,
   // so the admin form shows them (saving an empty "days" field would remove all slots).

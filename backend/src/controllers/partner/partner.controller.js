@@ -6,6 +6,7 @@ import {
   documentChecklist,
   getOrCreatePartner,
   partnerOut,
+  photoOptional,
   roleForRequest,
   sendPrivateFile,
   storePrivateFile,
@@ -101,14 +102,15 @@ export async function uploadDocument(req, res) {
   if (type.needsExpiry && !expiryDate) throw invalid({ expiryDate: 'Enter the expiry date' })
   if (expiryDate && expiryDate <= new Date().toISOString().slice(0, 10)) throw invalid({ expiryDate: 'This document has expired' })
 
-  const file = await storePrivateFile(req.file, req.user._id)
+  // No photo is fine where the type allows it; the new upload then replaces any earlier photo too.
+  const file = req.file || !photoOptional(type) ? await storePrivateFile(req.file, req.user._id) : null
   const previous = await KycDocument.findOne({ partner: partner._id, type: type.code })
   await KycDocument.findOneAndUpdate(
     { partner: partner._id, type: type.code },
-    { number, expiryDate, file: file._id, status: 'pending', rejectionReason: '', reviewedBy: null, reviewedAt: null },
+    { number, expiryDate, file: file?._id ?? null, status: 'pending', rejectionReason: '', reviewedBy: null, reviewedAt: null },
     { upsert: true }
   )
-  if (previous) await PrivateFile.deleteOne({ _id: previous.file })
+  if (previous?.file) await PrivateFile.deleteOne({ _id: previous.file })
 
   // An approved partner re-uploading a required document goes back into review.
   if (partner.status === 'approved' && type.required) {

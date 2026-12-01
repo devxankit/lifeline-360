@@ -107,6 +107,8 @@ export function AppBar({
 }) {
   const nav = useNavigation();
   const insets = useSafeAreaInsets();
+  // A screen opened with reset() is the only one in the stack: hide Back instead of firing an unhandled GO_BACK.
+  const back = onBack ?? (nav.canGoBack() ? () => nav.canGoBack() && nav.goBack() : undefined);
   return (
     <View
       style={{
@@ -116,9 +118,13 @@ export function AppBar({
         borderBottomColor: colors.line,
       }}>
       <View style={{ height: 56, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4 }}>
-        <IconButton label="Back" onPress={onBack ?? (() => nav.goBack())}>
-          <ArrowLeft size={22} color={colors.ink} />
-        </IconButton>
+        {back ? (
+          <IconButton label="Back" onPress={back}>
+            <ArrowLeft size={22} color={colors.ink} />
+          </IconButton>
+        ) : (
+          <View style={{ width: 12 }} />
+        )}
         <View style={{ flex: 1, paddingRight: 8 }}>
           {title ? (
             <T w="bold" size={17} numberOfLines={1}>

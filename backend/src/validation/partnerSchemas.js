@@ -124,6 +124,7 @@ export const docTypeSchema = z.object({
   description: text(300),
   numberLabel: text(60),
   needsExpiry: z.boolean().default(false),
+  photoOptional: z.boolean().default(false),
   required: z.boolean().default(true),
   active: z.boolean().default(true),
   sortOrder: z.coerce.number().int().min(0).max(9999).default(0),

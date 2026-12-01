@@ -63,6 +63,8 @@ const kycDocTypeSchema = new Schema(
     description: { type: String, default: '' },
     numberLabel: { type: String, default: '' }, // empty = no number asked
     needsExpiry: { type: Boolean, default: false },
+    // The number / expiry alone is accepted without a photo. Ignored when the type asks for neither.
+    photoOptional: { type: Boolean, default: false },
     required: { type: Boolean, default: true },
     active: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
@@ -80,7 +82,7 @@ const kycDocumentSchema = new Schema(
     type: { type: String, required: true }, // KycDocType.code
     number: { type: String, default: '' },
     expiryDate: { type: String, default: '' }, // YYYY-MM-DD
-    file: { type: Schema.Types.ObjectId, ref: 'PrivateFile', required: true },
+    file: { type: Schema.Types.ObjectId, ref: 'PrivateFile', default: null }, // null = sent without a photo (KycDocType.photoOptional)
     status: { type: String, enum: DOC_STATUSES, default: 'pending' },
     rejectionReason: { type: String, default: '' },
     reviewedBy: { type: Schema.Types.ObjectId, ref: 'AdminUser' },
