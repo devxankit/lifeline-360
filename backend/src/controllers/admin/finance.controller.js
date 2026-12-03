@@ -2,7 +2,7 @@ import mongoose from 'mongoose'
 import { notify } from '../../services/notify.service.js'
 import { CommissionRule, Coupon, CouponRedemption, LedgerEntry, Payment, Payout } from '../../models/finance/index.js'
 import { Partner } from '../../models/partners/index.js'
-import User from '../../models/auth/User.js'
+import { CustomerAccount, PARTNER_ACCOUNT_ROLES, accountsById } from '../../models/auth/accounts.js'
 import { balanceOf, balancesByUser } from '../../services/ledger.service.js'
 import { paymentsMode, refundPayment } from '../../services/payments.service.js'
 import { audit } from '../../services/audit.service.js'
@@ -42,7 +42,7 @@ export async function listPayments(req, res) {
   }
   if (q.search) {
     const rx = new RegExp(escapeRegex(q.search), 'i')
-    const users = await User.find({ $or: [{ phone: rx }, { name: rx }] }).select('_id').limit(50).lean()
+    const users = await CustomerAccount.find({ $or: [{ phone: rx }, { name: rx }] }).select('_id').limit(50).lean()
     filter.$or = [{ bookingCode: rx }, { providerPaymentId: rx }, { couponCode: rx }, { customer: { $in: users.map((u) => u._id) } }]
   }
   const [items, total, sums] = await Promise.all([
@@ -67,11 +67,10 @@ export async function refund(req, res) {
 /* ------------------------------------------------------------ partner balances */
 
 async function partnerInfo(userIds) {
-  const [users, partners] = await Promise.all([
-    User.find({ _id: { $in: userIds } }).select('name phone').lean(),
+  const [u, partners] = await Promise.all([
+    accountsById(userIds, PARTNER_ACCOUNT_ROLES),
     Partner.find({ user: { $in: userIds } }).select('user role displayName bank status').lean(),
   ])
-  const u = new Map(users.map((x) => [String(x._id), x]))
   const p = new Map(partners.map((x) => [String(x.user), x]))
   return (id) => ({ name: p.get(String(id))?.displayName || u.get(String(id))?.name, phone: u.get(String(id))?.phone, bank: p.get(String(id))?.bank, status: p.get(String(id))?.status })
 }

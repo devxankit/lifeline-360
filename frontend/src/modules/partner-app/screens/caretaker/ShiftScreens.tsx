@@ -4,7 +4,8 @@ import { useNavigation, useRoute } from '@/modules/app-kit/navigation';
 import { useKeepAwake } from '@/modules/app-kit/native/keep-awake';
 import Svg, { Circle } from '@/modules/app-kit/svg';
 import { CheckCircle2, LocateFixed, Minus, Phone, Plus, Star } from 'lucide-react';
-import { AppBar, BottomBar, Button, CheckBox, DesignedMap, T, Toggle, colors, radius, rupees, service } from '../../ui';
+import { AppBar, BottomBar, Button, CheckBox, T, Toggle, colors, radius, rupees, service } from '../../ui';
+import { LiveMap } from '../../ui/components/LiveMap';
 import { formatDate, formatElapsed, formatTime, isoDate, startOfDay, weekdayShort } from '../../ui/utils/format';
 import { dayKeyOf, nextOpenSlot, useNow, usePartnerStore } from '../../store/PartnerStore';
 import { DayKey } from '../../store/types';
@@ -64,7 +65,8 @@ export function CheckInScreen() {
     <View style={{ flex: 1, backgroundColor: colors.white }}>
       <AppBar title="Check in" subtitle={b.patientName} />
       <View style={{ height: 300, overflow: 'hidden' }}>
-        <DesignedMap showRoute={false} height={300} />
+        {/* The family's address with the check-in circle, and where you are now. */}
+        <LiveMap height={300} pickup={target} me={here} geofence={target ? { center: target, radius: GEOFENCE_M } : null} />
       </View>
       <View style={{ padding: 20, gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>

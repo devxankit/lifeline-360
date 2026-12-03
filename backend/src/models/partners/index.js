@@ -1,8 +1,9 @@
 import mongoose from 'mongoose'
+import { refByRoleField } from '../auth/accounts.js'
 
 const { Schema } = mongoose
 
-export const PARTNER_ROLES = ['driver', 'vendor', 'caretaker']
+export const PARTNER_ROLES = ['driver', 'vendor', 'caretaker', 'blood_bank', 'lab']
 /**
  * draft     – signing up, documents not sent yet
  * pending   – sent for review (in the admin KYC queue)
@@ -19,7 +20,8 @@ export const DOC_STATUSES = ['pending', 'approved', 'rejected']
  */
 const partnerSchema = new Schema(
   {
-    user: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    // The partner's login account, in the collection for `role` (driver_logins, medicine_partner_logins, …).
+    user: { type: Schema.Types.ObjectId, ref: refByRoleField('role'), required: true },
     role: { type: String, enum: PARTNER_ROLES, required: true },
     status: { type: String, enum: PARTNER_STATUSES, default: 'draft' },
     displayName: { type: String, trim: true, default: '' },
@@ -101,7 +103,7 @@ export const KycDocument = mongoose.model('KycDocument', kycDocumentSchema)
  */
 const privateFileSchema = new Schema(
   {
-    owner: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    owner: { type: Schema.Types.ObjectId, required: true }, // the uploader's person id (see models/auth/accounts.js)
     purpose: { type: String, default: 'kyc' },
     filename: String,
     contentType: { type: String, required: true },

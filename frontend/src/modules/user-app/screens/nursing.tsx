@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Pressable, ScrollView, TextInput, View } from '@/modules/app-kit/rn';
 import { BadgeCheck, CheckCircle2, ChevronRight, Circle, ShieldCheck, Star } from 'lucide-react';
 import T from '../components/T';
@@ -10,7 +10,7 @@ import { caretakers, images, nextDays, nursingServices } from '../data/catalog';
 import { rupees } from '../utils/format';
 import { useStore } from '../store/AppStore';
 import { NURSING_STEP, nursingApi, type Caretaker, type NursingBooking } from '../api/nursing';
-import { currentLocation } from '../api/ambulance';
+import { getUserSocket } from '../api/ambulance';
 import { payForBooking } from '../api/payments';
 import { ApiError } from '../api/client';
 import { useCatalogVersion } from '../api/catalog';
@@ -61,6 +61,18 @@ export function NursingHomeScreen({ navigation }: any) {
   );
 }
 
+const NURSING_TIMES = ['7:00 AM', '8:00 AM', '9:00 AM', '10:00 AM', '6:00 PM', '8:00 PM'];
+
+function slotDateOf(dayDate: Date, timeLabel: string) {
+  const [hm, ap] = timeLabel.split(' ');
+  const [h, m] = hm.split(':').map(Number);
+  const d = new Date(dayDate);
+  d.setHours((h % 12) + (ap === 'PM' ? 12 : 0), m, 0, 0);
+  return d;
+}
+
+const slotAvailable = (dayDate: Date, timeLabel: string) => slotDateOf(dayDate, timeLabel).getTime() >= Date.now() + 65 * 60000;
+
 export function NursingServiceScreen({ navigation, route }: any) {
   const catalogVersion = useCatalogVersion();
   const s = nursingServices.find((x) => x.id === route.params.id)!;
@@ -70,6 +82,7 @@ export function NursingServiceScreen({ navigation, route }: any) {
   const [ct, setCt] = useState<string | null>(null); // null = nearest available
   const [pay, setPay] = useState<'online' | 'cash'>('online');
   const [placing, setPlacing] = useState(false);
+  const [bookError, setBookError] = useState('');
   const [day, setDay] = useState(1);
   const [time, setTime] = useState('8:00 AM');
   const [patient, setPatient] = useState('Self');
@@ -81,32 +94,58 @@ export function NursingServiceScreen({ navigation, route }: any) {
     nursingApi.caretakers(s.id).then(setTeam).catch(() => setTeam([]));
   }, [s.id]);
 
-  const startAt = () => {
-    const [hm, ap] = time.split(' ');
-    const [h, m] = hm.split(':').map(Number);
-    const d = new Date(days[day].date);
-    d.setHours((h % 12) + (ap === 'PM' ? 12 : 0), m, 0, 0);
-    return d;
-  };
+  // Keep selected slot >= ~1 hour from now so bookings never fail with 422.
+  useEffect(() => {
+    const selectedDay = days[day];
+    if (!selectedDay || slotAvailable(selectedDay.date, time)) return;
+    const nextTime = NURSING_TIMES.find((t) => slotAvailable(selectedDay.date, t));
+    if (nextTime) setTime(nextTime);
+    else if (day === 0 && days[1]) {
+      setDay(1);
+      setTime('8:00 AM');
+    }
+  }, [days, day, time]);
+
+  const startAt = () => slotDateOf(days[day].date, time);
 
   const book = async () => {
+    setBookError('');
     const addr = addresses.find((a) => a.id === addressId);
     if (!addr) {
+      setBookError('Choose an address where the care is needed.');
       Alert.alert('Add an address', 'Choose where the care is needed.');
       return;
     }
+    if (addr.line.trim().length < 5 || addr.city.trim().length < 2) {
+      setBookError('Please update your address (street needs 5+ characters, city needs 2+).');
+      Alert.alert('Check address', 'Enter a complete street address and city.');
+      return;
+    }
     const person = patient === 'Self' ? { name: user?.name || 'Self', relation: 'Self' } : family.find((f) => f.name === patient);
+    const patientName = (person?.name || patient).trim();
+    if (patientName.length < 2) {
+      setBookError('Enter the patient’s full name (at least 2 characters).');
+      Alert.alert('Check patient name', 'Enter the patient’s full name (at least 2 characters).');
+      return;
+    }
+    if (!slotAvailable(days[day].date, time)) {
+      setBookError('Choose a start time at least 1 hour from now.');
+      Alert.alert('Choose another time', 'Start time must be at least 1 hour from now.');
+      return;
+    }
     setPlacing(true);
     try {
-      const location = await currentLocation();
+      // The chosen address's own point (the server geocodes the address when there is none) — not the phone's GPS,
+      // which is wrong when ordering for another address.
+      const location = addr.location ?? null;
       const b = await nursingApi.create({
         service: s.id,
         package: p.id,
         startAt: startAt().toISOString(),
         caretakerId: ct ?? undefined,
-        patient: { name: person?.name || patient, age: Number((person as any)?.age) || undefined, gender: (person as any)?.gender || undefined, relation: person?.relation },
-        notes,
-        address: { label: addr.label, line: addr.line, area: addr.area, city: addr.city, pincode: addr.pincode, location: location ?? undefined },
+        patient: { name: patientName, age: Number((person as any)?.age) || undefined, gender: (person as any)?.gender || undefined, relation: person?.relation },
+        notes: notes.trim(),
+        address: { label: addr.label, line: addr.line.trim(), area: addr.area.trim(), city: addr.city.trim(), pincode: addr.pincode.trim(), location: location ?? undefined },
         paymentMethod: pay,
       });
       addBooking({
@@ -124,7 +163,9 @@ export function NursingServiceScreen({ navigation, route }: any) {
       navigation.reset({ index: 1, routes: [{ name: 'Main' }, { name: 'NursingTracking', params: { id: b.id } }] });
     } catch (e) {
       const fe = e instanceof ApiError ? (e as any).fieldErrors : null;
-      Alert.alert('Couldn’t book', (fe && (Object.values(fe)[0] as string)) || (e as Error).message);
+      const msg = (fe && (Object.values(fe)[0] as string)) || (e as Error).message;
+      setBookError(msg);
+      Alert.alert('Couldn’t book', msg);
     } finally {
       setPlacing(false);
     }
@@ -189,12 +230,24 @@ export function NursingServiceScreen({ navigation, route }: any) {
             ))}
           </ScrollView>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-            {['7:00 AM', '8:00 AM', '9:00 AM', '10:00 AM', '6:00 PM', '8:00 PM'].map((t) => (
-              <Pressable key={t} onPress={() => setTime(t)} style={{ width: '31.5%', height: 40, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: t === time ? colors.teal : colors.white, borderWidth: t === time ? 0 : 1, borderColor: colors.tealLine }}>
-                <T w="semibold" size={13} color={t === time ? colors.white : colors.teal}>{t}</T>
-              </Pressable>
-            ))}
+            {NURSING_TIMES.map((t) => {
+              const ok = slotAvailable(days[day].date, t);
+              const on = t === time;
+              return (
+                <Pressable
+                  key={t}
+                  disabled={!ok}
+                  onPress={() => {
+                    setBookError('');
+                    setTime(t);
+                  }}
+                  style={{ width: '31.5%', height: 40, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? colors.teal : colors.white, borderWidth: on ? 0 : 1, borderColor: ok ? colors.tealLine : colors.line, opacity: ok ? 1 : 0.4 }}>
+                  <T w="semibold" size={13} color={on ? colors.white : ok ? colors.teal : colors.muted}>{t}</T>
+                </Pressable>
+              );
+            })}
           </View>
+          {bookError ? <T size={12.5} color={colors.redText} style={{ marginTop: 10 }}>{bookError}</T> : null}
         </Section>
         <Section title="Patient">
           <PatientPicker value={patient} onChange={setPatient} />
@@ -251,25 +304,50 @@ export function NursingTrackingScreen({ navigation, route }: any) {
   const [busy, setBusy] = useState(false);
   const [stars, setStars] = useState(0);
   const [review, setReview] = useState('');
+  const lastStatus = useRef<string | null>(null);
+  const terminalRef = useRef(false);
 
   const apply = useCallback(
     (next: NursingBooking) => {
-      setB((prev) => {
-        if (prev && prev.status !== next.status && ['accepted', 'in_progress', 'completed', 'no_caretaker'].includes(next.status)) {
-          notify({ title: NURSING_STEP[next.status].title, text: `${next.service.name} · ${next.code}`, service: 'nursing' });
-        }
-        return next;
-      });
+      if (lastStatus.current && lastStatus.current !== next.status && ['accepted', 'in_progress', 'completed', 'no_caretaker'].includes(next.status)) {
+        notify({ title: NURSING_STEP[next.status].title, text: `${next.service.name} · ${next.code}`, service: 'nursing' });
+      }
+      lastStatus.current = next.status;
+      terminalRef.current = ['completed', 'cancelled', 'no_caretaker'].includes(next.status);
+      setB(next);
       updateBooking(next.id, { status: NURSING_STEP[next.status].badge, subtitle: next.caretaker?.name ? `${next.code} · ${next.caretaker.name}` : next.code });
     },
     [notify, updateBooking],
   );
-  const load = useCallback(() => nursingApi.get(id).then(apply).then(() => setError('')).catch((e) => setError(e.message)), [id, apply]);
+  const load = useCallback(
+    () =>
+      nursingApi
+        .get(id)
+        .then(apply)
+        .then(() => setError(''))
+        .catch((e) => {
+          if (e instanceof ApiError && (e.status === 401 || e.status === 404)) terminalRef.current = true;
+          setError(e.message);
+        }),
+    [id, apply],
+  );
   useEffect(() => {
+    terminalRef.current = false;
+    lastStatus.current = null;
     load();
-    const t = setInterval(load, 8000);
-    return () => clearInterval(t);
-  }, [load]);
+    const sock = getUserSocket();
+    const onNursingUpdate = (next: NursingBooking) => {
+      if (next?.id === id) apply(next);
+    };
+    sock.on('nursing:update', onNursingUpdate);
+    const t = setInterval(() => {
+      if (!terminalRef.current) load();
+    }, 8000);
+    return () => {
+      sock.off('nursing:update', onNursingUpdate);
+      clearInterval(t);
+    };
+  }, [id, load, apply]);
 
   const act = async (fn: () => Promise<NursingBooking | boolean>) => {
     setBusy(true);
@@ -311,7 +389,7 @@ export function NursingTrackingScreen({ navigation, route }: any) {
                 {b.service.name} · {b.package.label} · {start.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}, {start.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
               </T>
               {b.status === 'cancelled' && b.cancelReason ? <T size={13} color={colors.redText} style={{ marginTop: 4 }}>{b.cancelReason}</T> : null}
-              {b.status === 'no_caretaker' ? <T size={13} color={colors.ink2} style={{ marginTop: 4 }}>Everyone nearby is booked for that time. Try again or pick another time.</T> : null}
+              {b.status === 'no_caretaker' ? <T size={13} color={colors.ink2} style={{ marginTop: 4 }}>{b.noMatchReason || 'Everyone nearby is booked for that time. Try again or pick another time.'}</T> : null}
             </View>
             <StatusBadge status={step.badge} />
           </View>

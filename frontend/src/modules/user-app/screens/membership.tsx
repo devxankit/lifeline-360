@@ -3,11 +3,11 @@ import { Alert, Image, Pressable, ScrollView, StatusBar, View } from '@/modules/
 import { useFocusEffect } from '@/modules/app-kit/navigation';
 import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
 import Svg, { Circle, Rect } from '@/modules/app-kit/svg';
-import { Check, Clock, FlaskConical, Plus, Stethoscope } from 'lucide-react';
+import { Check, Clock, FlaskConical, Plus, Sparkles, Stethoscope } from 'lucide-react';
 import T from '../components/T';
 import { AppBar, Avatar, BottomBar, Button, ListRow, RadioDot, Section, Toggle } from '../components/ui';
-import { Fade, LifelineMark } from '../components/brand';
-import { colors, radius } from '../theme';
+import { DuoIcon, Fade, LifelineMark } from '../components/brand';
+import { colors, radius, shadow } from '../theme';
 import { images, membershipBenefits, membershipPlans } from '../data/catalog';
 import { useStore, type Membership as LocalMembership } from '../store/AppStore';
 import { membershipApi, type Membership as ServerMembership } from '../api/phase9';
@@ -24,11 +24,12 @@ const toLocal = (m: ServerMembership | null): LocalMembership | null =>
 
 /** Keeps the card in step with the server whenever the screen is shown. */
 function useMembershipSync() {
-  const { setMembership } = useStore();
+  const { user, setMembership } = useStore();
   useFocusEffect(
     useCallback(() => {
+      if (!user) return;
       membershipApi.mine().then((r) => setMembership(toLocal(r.active))).catch(() => undefined);
-    }, [setMembership]),
+    }, [user, setMembership]),
   );
 }
 
@@ -37,6 +38,14 @@ const BENEFIT_ICON: Record<string, { icon: React.ReactNode; bg: string }> = {
   lab: { icon: <FlaskConical size={18} color={colors.sky} />, bg: colors.skySoft },
   priority: { icon: <Clock size={18} color={colors.red} />, bg: colors.redSoft },
 };
+
+function CheckDot() {
+  return (
+    <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: 'center', justifyContent: 'center' }}>
+      <Check size={14} color={colors.green} strokeWidth={3} />
+    </View>
+  );
+}
 
 /** Static QR-style mark for the card; the real code is issued by the backend. */
 function QrMark({ size = 46 }: { size?: number }) {
@@ -77,23 +86,36 @@ export function MembershipScreen({ navigation }: any) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <StatusBar barStyle="dark-content" />
-        <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
-          <View style={{ height: 300 + insets.top, backgroundColor: '#FFF0C7' }}>
-            <Image source={images.bannerFamily} style={{ position: 'absolute', right: 0, top: 0, width: '100%', height: '100%' }} resizeMode="cover" />
-            <Fade color="#FFF6DA" direction="vertical" fromOpacity={0} toOpacity={1} stops={[0.35, 0.95]} />
-            <View style={{ position: 'absolute', left: 18, right: 18, bottom: 18, gap: 6 }}>
-              <T w="extrabold" size={26} color={colors.tealDeep} lh={31}>One membership for the whole family</T>
-              <T size={14} color={colors.ink2} lh={20}>Consultation benefits, lab discounts and priority care across Lifeline 360.</T>
+        <ScrollView contentContainerStyle={{ paddingBottom: 28, gap: 14 }}>
+          <View style={{ paddingTop: insets.top }}>
+            <View style={{ height: 60, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <T w="extrabold" size={18}>Family membership</T>
+                <T size={12} color={colors.muted}>Lifeline 360 care plan</T>
+              </View>
             </View>
           </View>
-          <Section title="What you get">
-            {membershipBenefits.map((b, i) => (
-              <ListRow key={b.id} icon={BENEFIT_ICON[b.id].icon} iconBg={BENEFIT_ICON[b.id].bg} title={b.title} subtitle={b.text} last={i === membershipBenefits.length - 1} right={<Check size={18} color={colors.green} />} />
+          <View style={{ marginHorizontal: 16, height: 300, borderRadius: radius.xl, overflow: 'hidden', backgroundColor: '#FFF1C9', ...shadow.raised }}>
+            <Image source={images.bannerFamily} style={{ position: 'absolute', right: 0, top: 0, width: '100%', height: '78%' }} resizeMode="cover" />
+            <Fade color="#FFF6D9" direction="vertical" fromOpacity={0} toOpacity={1} stops={[0.28, 0.62]} />
+            <Fade color="#FFF6D9" to="#D4EFE9" direction="horizontal" fromOpacity={0} toOpacity={0.55} />
+            <View style={{ position: 'absolute', top: 14, left: 14, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, height: 28, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.9)' }}>
+              <DuoIcon name="membership" size={18} />
+              <T w="bold" size={11} color={colors.amberText}>FAMILY PLAN</T>
+            </View>
+            <View style={{ position: 'absolute', left: 18, right: 18, bottom: 18, gap: 6 }}>
+              <T w="extrabold" size={24} color={colors.tealDeep} lh={29}>One membership for the <T w="extrabold" size={24} color={colors.teal}>whole family</T></T>
+              <T size={13} color={colors.ink2} lh={19}>Consultation benefits, lab discounts and priority care across Lifeline 360.</T>
+            </View>
+          </View>
+          <Section card title="What you get">
+            {membershipBenefits.map((b) => (
+              <ListRow key={b.id} icon={BENEFIT_ICON[b.id].icon} iconBg={BENEFIT_ICON[b.id].bg} title={b.title} subtitle={b.text} right={<CheckDot />} />
             ))}
-            <ListRow icon={<Plus size={18} color={colors.amberText} />} iconBg={colors.amberSoft} title="Add up to 4 family members" subtitle="Everyone shares the same benefits" last right={<Check size={18} color={colors.green} />} />
+            <ListRow icon={<Plus size={18} color={colors.amberText} />} iconBg={colors.amberSoft} title="Add up to 4 family members" subtitle="Everyone shares the same benefits" last right={<CheckDot />} />
           </Section>
-          <View style={{ padding: 16 }}>
-            <Button title="See plans" onPress={() => navigation.navigate('MembershipPlans')} />
+          <View style={{ paddingHorizontal: 16 }}>
+            <Button title="See plans" icon={<Sparkles size={17} color={colors.white} />} onPress={() => navigation.navigate('MembershipPlans')} />
             <T size={12} color={colors.muted} center style={{ marginTop: 10 }}>Final benefit list and prices are announced at launch.</T>
           </View>
         </ScrollView>
@@ -103,14 +125,15 @@ export function MembershipScreen({ navigation }: any) {
   const covered = [{ id: 'self', name: user?.name || 'You', relation: 'You' }, ...family];
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <View style={{ paddingTop: insets.top, backgroundColor: colors.white, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-        <View style={{ height: 56, justifyContent: 'center', paddingHorizontal: 16 }}>
-          <T w="bold" size={18}>Membership</T>
+      <View style={{ paddingTop: insets.top }}>
+        <View style={{ height: 60, justifyContent: 'center', paddingHorizontal: 16 }}>
+          <T w="extrabold" size={18}>Membership</T>
+          <T size={12} color={colors.muted}>Your family care plan</T>
         </View>
       </View>
-      <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 24 }}>
-        <View style={{ backgroundColor: colors.white, padding: 16, gap: 14 }}>
-          <View style={{ height: 208, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.tealDeep, padding: 18, justifyContent: 'space-between' }}>
+      <ScrollView contentContainerStyle={{ gap: 14, paddingBottom: 28 }}>
+        <View style={{ paddingHorizontal: 16, gap: 12 }}>
+          <View style={{ height: 208, borderRadius: radius.xl, overflow: 'hidden', backgroundColor: colors.tealDeep, padding: 18, justifyContent: 'space-between', ...shadow.raised }}>
             <Fade color="#128078" to="#0B3B3A" fromOpacity={1} toOpacity={1} />
             <View style={{ position: 'absolute', right: -60, top: -80 }}>
               <Svg width={240} height={240}><Circle cx={120} cy={120} r={120} fill="#FFFFFF" opacity={0.06} /></Svg>
@@ -144,15 +167,15 @@ export function MembershipScreen({ navigation }: any) {
               </View>
             </View>
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: radius.md, backgroundColor: colors.greenSoft }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: radius.md, backgroundColor: colors.greenSoft, borderWidth: 1, borderColor: '#C9EBDC' }}>
             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.green }} />
             <T w="bold" size={13} color="#0E4A31">Active</T>
             <T size={12} color={colors.greenText} style={{ marginLeft: 'auto' }}>Show this card at partner counters</T>
           </View>
         </View>
 
-        <Section title="Members covered" action="+ Add member" onAction={() => navigation.navigate('MemberForm', {})}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16 }}>
+        <Section card title="Members covered" action="+ Add member" onAction={() => navigation.navigate('MemberForm', {})}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16, paddingVertical: 10 }}>
             {covered.map((m) => (
               <View key={m.id} style={{ alignItems: 'center', gap: 4, width: 60 }}>
                 <Avatar name={m.name} size={46} />
@@ -162,14 +185,14 @@ export function MembershipScreen({ navigation }: any) {
           </ScrollView>
         </Section>
 
-        <Section>
+        <Section card title="Your benefits">
           {membershipBenefits.map((b) => (
             <ListRow key={b.id} icon={BENEFIT_ICON[b.id].icon} iconBg={BENEFIT_ICON[b.id].bg} title={b.title} subtitle={b.text} />
           ))}
           <ListRow title="Auto-renew" subtitle={membership.autoRenew ? `Renews on ${membership.validTill}` : `Expires on ${membership.validTill}. We’ll remind you first.`} last right={<Toggle label="Auto-renew" value={membership.autoRenew} onChange={setAutoRenew} />} />
         </Section>
 
-        <Section>
+        <Section card>
           <ListRow title="Compare plans" onPress={() => navigation.navigate('MembershipPlans')} />
           <ListRow title="Membership history" subtitle={`Started ${new Date(membership.startedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`} last onPress={() => navigation.navigate('Bookings')} />
         </Section>
@@ -207,7 +230,7 @@ export function MembershipPlansScreen({ navigation }: any) {
         {membershipPlans.map((x) => {
           const on = x.id === plan;
           return (
-            <Pressable key={x.id} onPress={() => setPlan(x.id as 'monthly' | 'annual')} style={{ borderRadius: radius.lg, borderWidth: on ? 2 : 1, borderColor: on ? colors.amber : colors.lineStrong, backgroundColor: on ? colors.amberSoft : colors.white, padding: 16, gap: 8 }}>
+            <Pressable key={x.id} onPress={() => setPlan(x.id as 'monthly' | 'annual')} style={{ borderRadius: radius.lg, borderWidth: on ? 2 : 1, borderColor: on ? colors.amber : colors.line, backgroundColor: on ? colors.amberSoft : colors.white, padding: 16, gap: 8, ...shadow.card }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 <RadioDot on={on} />
                 <View style={{ flex: 1 }}>
@@ -222,7 +245,7 @@ export function MembershipPlansScreen({ navigation }: any) {
             </Pressable>
           );
         })}
-        <View style={{ backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 16, gap: 10 }}>
+        <View style={{ backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 16, gap: 10, ...shadow.card }}>
           <T w="bold" size={15}>Every plan includes</T>
           {['Digital membership card', ...membershipBenefits.map((b) => b.title), 'Up to 4 family members', 'Renewal reminders before expiry'].map((t) => (
             <View key={t} style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>

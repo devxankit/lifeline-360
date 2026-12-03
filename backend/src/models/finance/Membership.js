@@ -10,7 +10,7 @@ export const MEMBERSHIP_STATUSES = ['pending', 'active', 'expired', 'cancelled']
 
 const membershipSchema = new Schema(
   {
-    customer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    customer: { type: Schema.Types.ObjectId, ref: 'CustomerAccount', required: true },
     memberId: { type: String, required: true, unique: true }, // LL-MEM-123456
     plan: { code: String, name: String, price: Number, durationDays: Number, familyMembers: Number },
     status: { type: String, enum: MEMBERSHIP_STATUSES, default: 'pending' },

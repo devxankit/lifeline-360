@@ -151,10 +151,10 @@ export function LoginScreen({ navigation }: any) {
           <Wordmark size={20} />
         </View>
         <T w="extrabold" size={26} style={{ marginTop: 40 }} lh={32}>
-          Enter your mobile number
+          Log in or sign up
         </T>
         <T size={14} color={colors.ink2} style={{ marginTop: 8 }} lh={20}>
-          We’ll send a 6-digit code to verify it’s you.
+          Enter your mobile number. We’ll send a 6-digit code — new here? Your account is created when you verify.
         </T>
         <Field
           style={{ marginTop: 28 }}
@@ -315,7 +315,12 @@ export function OtpScreen({ navigation, route }: any) {
 
 export function ProfileSetupScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
-  const { user, saveProfile } = useStore();
+  const { user, saveProfile, logout } = useStore();
+  // This screen is opened with reset(), so there is nothing to go back to: Back signs out and returns to Login (e.g. to use another number).
+  const back = () => {
+    logout();
+    navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+  };
   const [name, setName] = useState(user?.name ?? '');
   const [gender, setGender] = useState(user?.gender ?? '');
   const [dob, setDob] = useState(user?.dob ?? '');
@@ -349,7 +354,8 @@ export function ProfileSetupScreen({ navigation }: any) {
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.white }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={{ paddingTop: insets.top + 24, paddingHorizontal: 24, paddingBottom: 24, gap: 18 }} keyboardShouldPersistTaps="handled">
+      <AppBar border={false} onBack={back} />
+      <ScrollView contentContainerStyle={{ paddingTop: 8, paddingHorizontal: 24, paddingBottom: 24, gap: 18 }} keyboardShouldPersistTaps="handled">
         <View>
           <T w="extrabold" size={26}>
             Tell us about you

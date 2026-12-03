@@ -3,7 +3,7 @@ import mongoose from 'mongoose'
 /** A signed-in phone, for push notifications (FCM) in later phases. */
 const deviceSchema = new mongoose.Schema(
   {
-    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    user: { type: mongoose.Schema.Types.ObjectId, required: true }, // person id of the login signed in on `app`
     app: { type: String, enum: ['user', 'driver', 'partner'], required: true },
     platform: { type: String, enum: ['android', 'ios'], required: true },
     fcmToken: { type: String, required: true, unique: true },

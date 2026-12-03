@@ -85,6 +85,11 @@ PAYABLES.lab = {
   async markPaid(bookingId, payment) {
     const b = await LabBooking.findByIdAndUpdate(bookingId, { payment: { status: 'paid', method: payment.method, paymentId: payment._id, amount: payment.amount, discount: payment.discount } }, { returnDocument: 'after' })
     if (b) emitToUser(String(b.customer), 'lab:paid', { id: String(b._id), code: b.code })
+    // A registered lab sees the payment in its panel (cash it recorded itself needs no notice).
+    if (b?.labUser) {
+      emitToUser(String(b.labUser), 'labpanel:update', { id: String(b._id), code: b.code, status: b.status })
+      if (payment.method === 'online') notify('labpanel.paid', b.labUser, { code: b.code, amount: `₹${Number(payment.amount).toLocaleString('en-IN')}` }, { app: 'lab', ref: { type: 'lab', id: String(b._id) }, dedupeKey: `labpanel.paid:${b._id}` })
+    }
   },
 }
 

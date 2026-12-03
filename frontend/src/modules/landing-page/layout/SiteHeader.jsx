@@ -196,7 +196,10 @@ export default function SiteHeader() {
 
               {/* Hidden via a wrapper: Button sets its own display, which would
                 override a `hidden` class passed to it. */}
-              <div className="hidden xl:block">
+              <div className="hidden gap-2 xl:flex">
+                <Button to="/app" size="sm" variant="outline">
+                  Log in
+                </Button>
                 <Button to="/#download" size="sm">
                   Get the app
                 </Button>

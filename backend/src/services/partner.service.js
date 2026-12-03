@@ -6,13 +6,21 @@ const todayIso = () => new Date().toISOString().slice(0, 10)
 /** Which partner role this request acts as: the Driver app → driver; the Partner app → the person's vendor/caretaker role. */
 export function roleForRequest(req) {
   if (req.clientApp === 'driver') {
-    if (!req.user.roles.includes('driver')) throw new ApiError(403, 'Sign in to the Driver app first', { code: 'NOT_A_PARTNER' })
+    if (req.user.role !== 'driver') throw new ApiError(403, 'Sign in to the Driver app first', { code: 'NOT_A_PARTNER' })
     return 'driver'
   }
   if (req.clientApp === 'partner') {
-    const role = req.user.roles.find((r) => r === 'vendor' || r === 'caretaker')
+    const role = ['vendor', 'caretaker'].includes(req.user.role) ? req.user.role : null
     if (!role) throw new ApiError(403, 'Sign in to the Partner app first', { code: 'NOT_A_PARTNER' })
     return role
+  }
+  if (req.clientApp === 'bloodbank') {
+    if (req.user.role !== 'blood_bank') throw new ApiError(403, 'Sign in to the Blood Bank panel first', { code: 'NOT_A_PARTNER' })
+    return 'blood_bank'
+  }
+  if (req.clientApp === 'lab') {
+    if (req.user.role !== 'lab') throw new ApiError(403, 'Sign in to the Laboratory panel first', { code: 'NOT_A_PARTNER' })
+    return 'lab'
   }
   throw new ApiError(403, 'Use the Driver or Partner app', { code: 'WRONG_APP' })
 }
@@ -74,6 +82,7 @@ export function blockers(partner, checklist, { forApproval = false } = {}) {
   const out = []
   if (!partner.profileCompleted) out.push('Complete your profile details')
   if (partner.role === 'driver' && !partner.details?.vehicle?.plate) out.push('Add your ambulance details')
+  if (partner.role === 'blood_bank' && !partner.details?.location?.lat) out.push('Set your blood bank’s location on the map')
   for (const item of checklist.filter((c) => c.required)) {
     if (item.state === 'missing') out.push(`Upload: ${item.title}`)
     else if (item.state === 'rejected') out.push(`Re-upload: ${item.title}`)
@@ -81,6 +90,36 @@ export function blockers(partner, checklist, { forApproval = false } = {}) {
     else if (forApproval && item.state !== 'approved') out.push(`Not yet approved: ${item.title}`)
   }
   return out
+}
+
+/**
+ * For a registration still in draft: how far the person got, for the admin
+ * list ("Stopped at: documents 1/3"). `null` once it has been submitted.
+ */
+export function registrationProgress(partner, checklist) {
+  if (partner.status !== 'draft') return null
+  const required = checklist.filter((c) => c.required)
+  const uploaded = required.filter((c) => ['pending', 'approved'].includes(c.state)).length
+  const started = Object.values(partner.details || {}).some((v) => v !== '' && v != null && !(Array.isArray(v) && !v.length))
+  let stage
+  let label
+  if (!partner.profileCompleted) {
+    stage = started ? 'profile' : 'signed_up'
+    label = started ? 'Filling in profile' : 'Signed up, nothing filled yet'
+  } else if (partner.role === 'driver' && !partner.details?.vehicle?.plate) {
+    stage = 'vehicle'
+    label = 'Ambulance details'
+  } else if (partner.role === 'blood_bank' && !partner.details?.location?.lat) {
+    stage = 'location'
+    label = 'Location on the map'
+  } else if (uploaded < required.length) {
+    stage = 'documents'
+    label = `Documents (${uploaded}/${required.length} uploaded)`
+  } else {
+    stage = 'ready'
+    label = 'Ready, not submitted'
+  }
+  return { stage, label, documentsUploaded: uploaded, documentsRequired: required.length }
 }
 
 /** Partner as the apps see it (no encrypted bank number). */

@@ -9,7 +9,7 @@ import * as doctor from '../../controllers/app/doctor.controller.js'
 import { bloodRequestSchema, bookDoctorSchema, createLabSchema, startMembershipSchema } from '../../validation/labSchemas.js'
 import { createNursingSchema, rateSchema } from '../../validation/nursingSchemas.js'
 import { uploadDocument } from '../../middleware/upload.js'
-import { cartSchema, createMedicineOrderSchema, quoteResponseSchema } from '../../validation/medicineSchemas.js'
+import { availabilitySchema, cartSchema, createMedicineOrderSchema, quoteResponseSchema } from '../../validation/medicineSchemas.js'
 import { paymentConfirmSchema, paymentQuoteSchema } from '../../validation/financeSchemas.js'
 import { protect, requireRole } from '../../middleware/authMiddleware.js'
 import { validate } from '../../middleware/validate.js'
@@ -28,6 +28,7 @@ router.post('/ambulance/bookings/:id/retry', ambulance.retry)
 
 router.post('/medicine/prescriptions', uploadDocument, medicine.uploadPrescription)
 router.post('/medicine/cart', validate(cartSchema), medicine.priceCartPreview)
+router.post('/medicine/availability', validate(availabilitySchema), medicine.availability)
 router.post('/medicine/orders', validate(createMedicineOrderSchema), medicine.create)
 router.get('/medicine/orders', medicine.list)
 router.get('/medicine/orders/:id', medicine.getOne)

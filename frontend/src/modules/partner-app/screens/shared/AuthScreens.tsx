@@ -106,7 +106,7 @@ export function LoginScreen() {
           Log in or sign up
         </T>
         <T size={14} color={colors.muted} lh={21} style={{ marginTop: 6, marginBottom: 24 }}>
-          For pharmacies and home-care nurses working with Lifeline 360.
+          For pharmacies and home-care nurses working with Lifeline 360. New here? Signing up creates your login. You then complete a short registration, and we verify it before you go live.
         </T>
 
         <Field
@@ -167,7 +167,12 @@ export function OtpScreen() {
       const { user } = await authApi.verifyOtp(phone, code);
       const role = (user.roles.find((r) => r === 'vendor' || r === 'caretaker') ?? 'vendor') as PartnerRole;
       dispatch({ type: 'VERIFY_OTP', role });
-      nav.reset({ index: 0, routes: [{ name: homeRouteFor({ ...session, isLoggedIn: true, role }) }] });
+      // Route from the server's record (details filled, KYC approved…), not this device's session: an
+      // already-approved partner signing in on a new device must not be sent back to onboarding.
+      const signedIn = { ...session, isLoggedIn: true, role };
+      const kyc = await partnerApi.me().catch(() => null);
+      if (kyc) dispatch({ type: 'KYC_SYNC', kyc, now: Date.now() });
+      nav.reset({ index: 0, routes: [{ name: homeRouteFor(kyc ? sessionFromServer(signedIn, kyc) : signedIn) }] });
     } catch (e) {
       const err = e as ApiError;
       // First sign-in: choose vendor or caretaker; the same code finishes sign-in there.

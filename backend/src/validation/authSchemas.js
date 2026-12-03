@@ -9,7 +9,7 @@ export const phoneSchema = z
   .refine((value) => /^(\+91|91|0)?[6-9]\d{9}$/.test(value), 'Enter a valid 10-digit mobile number')
   .transform((value) => `+91${value.slice(-10)}`)
 
-const clientApp = z.enum(['user', 'driver', 'partner'], { error: 'Unknown app' })
+const clientApp = z.enum(['user', 'driver', 'partner', 'bloodbank', 'lab'], { error: 'Unknown app' })
 
 const strongPassword = z
   .string()

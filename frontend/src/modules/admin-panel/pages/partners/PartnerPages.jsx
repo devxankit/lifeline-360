@@ -15,6 +15,8 @@ const roleSummary = (p) => {
   const d = p.details || {}
   if (p.role === 'driver') return d.vehicle?.plate ? `${d.vehicle.type?.toUpperCase()} · ${d.vehicle.plate}` : '—'
   if (p.role === 'vendor') return d.ownerName ? `Owner: ${d.ownerName}` : '—'
+  if (p.role === 'blood_bank') return d.licenceNo ? `Licence ${d.licenceNo}` : '—'
+  if (p.role === 'lab') return d.registrationNo ? `Reg. ${d.registrationNo}${d.accreditation ? ` · NABL ${d.accreditation}` : ''}` : '—'
   return d.title || '—'
 }
 
@@ -29,15 +31,29 @@ function PartnerTable({ params, empty, showRole }) {
       render: (r) => (
         <div>
           <p className="font-medium text-ink-900">{r.displayName || 'Not filled in yet'}</p>
-          <p className="text-xs text-ink-500 tabular-nums">{r.user?.phone}</p>
+          <p className="text-xs text-ink-500 tabular-nums">Login: {r.user?.phone}</p>
         </div>
       ),
     },
     ...(showRole ? [{ key: 'role', header: 'Type', render: (r) => ROLE_LABELS[r.role] }] : []),
     { key: 'summary', header: 'Details', render: roleSummary },
     { key: 'place', header: 'City', render: (r) => [r.area, r.city].filter(Boolean).join(', ') || '—' },
-    { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
-    { key: 'when', header: params.status === 'pending' ? 'Waiting since' : 'Joined', className: 'whitespace-nowrap', render: (r) => formatDateTime(params.status === 'pending' ? r.submittedAt : r.createdAt) },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (r) => (
+        <div>
+          <StatusBadge status={r.status} />
+          {r.progress ? <p className="mt-1 text-xs text-ink-500">Stopped at: {r.progress.label}</p> : null}
+        </div>
+      ),
+    },
+    {
+      key: 'when',
+      header: params.status === 'pending' ? 'Waiting since' : params.status === 'draft' ? 'Last activity' : 'Joined',
+      className: 'whitespace-nowrap',
+      render: (r) => formatDateTime(params.status === 'pending' ? r.submittedAt : params.status === 'draft' ? r.updatedAt : r.createdAt),
+    },
     { key: 'open', header: <span className="sr-only">Open</span>, className: 'text-right', render: (r) => <Btn variant="secondary" onClick={() => setOpenId(r.id)}>{r.status === 'pending' ? 'Review' : 'Open'}</Btn> },
   ]
   return (

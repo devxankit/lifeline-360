@@ -39,6 +39,16 @@ export const footerColumns = [
     ],
   },
   {
+    title: 'Log in',
+    links: [
+      { label: 'Patients', to: '/app' },
+      { label: 'Pharmacies & caretakers', to: '/partner' },
+      { label: 'Ambulance drivers', to: '/driver' },
+      { label: 'Laboratories', to: '/lab/login' },
+      { label: 'Blood banks', to: '/blood-bank/login' },
+    ],
+  },
+  {
     title: 'Legal',
     links: [
       { label: 'Privacy Policy', to: '/privacy-policy' },

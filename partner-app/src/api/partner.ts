@@ -60,6 +60,8 @@ export const partnerApi = {
   me: () => api<{ data: PartnerState }>('GET', '/partner/me').then((r) => r.data),
   updateProfile: (body: { displayName: string; city: string; area?: string; details: Record<string, any> }) =>
     api<{ data: PartnerState }>('PUT', '/partner/profile', body).then((r) => r.data),
+  /** The shop's / home base's GPS position on its own, so nearby orders can be routed to it. */
+  setLocation: (location: { lat: number; lng: number }) => api<{ data: PartnerState }>('PUT', '/partner/location', location).then((r) => r.data),
   updateBank: (body: { holder: string; bankName: string; ifsc: string; accountNumber: string }) =>
     api<{ data: PartnerState }>('PUT', '/partner/bank', body).then((r) => r.data),
   submit: () => api<{ data: PartnerState }>('POST', '/partner/submit').then((r) => r.data),

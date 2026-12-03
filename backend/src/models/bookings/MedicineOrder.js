@@ -35,8 +35,10 @@ const point = { lat: Number, lng: Number }
 const medicineOrderSchema = new Schema(
   {
     code: { type: String, required: true, unique: true }, // LL-M-12345
-    customer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    customer: { type: Schema.Types.ObjectId, ref: 'CustomerAccount', required: true },
     status: { type: String, enum: MEDICINE_STATUSES, default: 'searching' },
+    /** Why routing found no pharmacy: no_open_store | out_of_range | not_stocked | all_declined. */
+    noVendorReason: { type: String, default: '' },
     items: { type: [itemSchema], validate: (v) => v.length > 0 },
     prescription: { file: { type: Schema.Types.ObjectId, ref: 'PrivateFile' }, note: String },
     needsPrescription: { type: Boolean, default: false },
@@ -59,12 +61,12 @@ const medicineOrderSchema = new Schema(
       commissionPercent: Number,
       vendorShare: Number,
     },
-    vendor: { type: Schema.Types.ObjectId, ref: 'User' },
+    vendor: { type: Schema.Types.ObjectId, ref: 'VendorAccount' },
     vendorSnapshot: { name: String, area: String, phone: String },
-    offer: { vendor: { type: Schema.Types.ObjectId, ref: 'User' }, expiresAt: Date },
+    offer: { vendor: { type: Schema.Types.ObjectId, ref: 'VendorAccount' }, expiresAt: Date },
     offers: [
       {
-        vendor: { type: Schema.Types.ObjectId, ref: 'User' },
+        vendor: { type: Schema.Types.ObjectId, ref: 'VendorAccount' },
         distanceKm: Number,
         itemsInStock: Number,
         offeredAt: Date,

@@ -6,7 +6,7 @@ import DoctorAppointment from '../../models/bookings/DoctorAppointment.js'
 import BloodRequest from '../../models/bookings/BloodRequest.js'
 import { LedgerEntry, Payment, Payout } from '../../models/finance/index.js'
 import Membership from '../../models/finance/Membership.js'
-import User from '../../models/auth/User.js'
+import { CustomerAccount } from '../../models/auth/accounts.js'
 import { Partner } from '../../models/partners/index.js'
 import SupportTicket from '../../models/notifications/SupportTicket.js'
 import { audit } from '../../services/audit.service.js'
@@ -51,7 +51,7 @@ export async function summary(req, res) {
         return { service, total, completed: by[DONE[service]] || 0, cancelled: by.cancelled || 0, byStatus: by }
       })
     ),
-    User.countDocuments({ roles: 'customer', createdAt: inRange }),
+    CustomerAccount.countDocuments({ createdAt: inRange }),
     Partner.aggregate([{ $match: { approvedAt: inRange, status: 'approved' } }, { $group: { _id: '$role', n: { $sum: 1 } } }]),
     Membership.countDocuments({ status: 'active', validTill: { $gte: new Date() } }),
     SupportTicket.aggregate([{ $match: { createdAt: inRange } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
@@ -116,7 +116,7 @@ const DATASETS = {
   payments: { model: Payment, dateField: 'createdAt', populate: ['customer', 'phone'], cols: [['Booking', 'bookingCode'], ['Service', 'service'], ['Status', 'status'], ['Method', 'method'], ['Provider', 'provider'], ['Amount', 'amount'], ['Discount', 'discount'], ['Coupon', 'couponCode'], ['Refunded', 'refundedAmount'], ['Customer phone', 'customer.phone'], ['Paid at', 'paidAt'], ['Created', 'createdAt']] },
   ledger: { model: LedgerEntry, dateField: 'createdAt', populate: ['user', 'name phone'], cols: [['Date', 'createdAt'], ['Partner', 'user.name'], ['Phone', 'user.phone'], ['Role', 'role'], ['Kind', 'kind'], ['Amount', 'amount'], ['Service', 'service'], ['Booking', 'bookingCode'], ['Gross', 'gross'], ['Commission', 'commission'], ['Note', 'note']] },
   payouts: { model: Payout, dateField: 'createdAt', populate: ['user', 'name phone'], cols: [['Requested', 'createdAt'], ['Partner', 'user.name'], ['Phone', 'user.phone'], ['Role', 'role'], ['Amount', 'amount'], ['Status', 'status'], ['Reference', 'reference'], ['Paid at', 'paidAt']] },
-  customers: { model: User, dateField: 'createdAt', filter: { roles: 'customer' }, cols: [['Joined', 'createdAt'], ['Name', 'name'], ['Phone', 'phone'], ['Status', 'status']] },
+  customers: { model: CustomerAccount, dateField: 'createdAt', cols: [['Joined', 'createdAt'], ['Name', 'name'], ['Phone', 'phone'], ['Status', 'status']] },
   ...Object.fromEntries(Object.entries(MODELS).map(([s, model]) => [`bookings-${s}`, { model, dateField: 'createdAt', populate: ['customer', 'phone'], cols: bookingCols[s] }])),
 }
 

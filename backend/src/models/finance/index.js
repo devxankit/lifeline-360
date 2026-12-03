@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import { ACCOUNT_MODEL_NAMES, refByRoleField } from '../auth/accounts.js'
 
 const { Schema } = mongoose
 
@@ -12,7 +13,7 @@ export const SERVICES = ['ambulance', 'medicine', 'nursing', 'lab', 'doctor', 'm
 /** One customer payment for one booking/order — online (gateway) or cash collected by the partner. */
 const paymentSchema = new Schema(
   {
-    customer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    customer: { type: Schema.Types.ObjectId, ref: 'CustomerAccount', required: true },
     service: { type: String, enum: SERVICES, required: true },
     bookingId: { type: Schema.Types.ObjectId, required: true },
     bookingCode: String,
@@ -46,7 +47,7 @@ export const Payment = mongoose.model('Payment', paymentSchema)
  */
 const ledgerEntrySchema = new Schema(
   {
-    user: { type: Schema.Types.ObjectId, ref: 'User', required: true }, // the partner
+    user: { type: Schema.Types.ObjectId, ref: refByRoleField('role'), required: true }, // the partner's login account (by `role`)
     role: { type: String, enum: ['driver', 'vendor', 'caretaker', 'lab', 'blood_bank'], required: true },
     kind: { type: String, enum: ['earning', 'cash_collected', 'payout', 'adjustment'], required: true },
     amount: { type: Number, required: true },
@@ -67,11 +68,17 @@ ledgerEntrySchema.index({ user: 1, createdAt: -1 })
 ledgerEntrySchema.index({ bookingId: 1, kind: 1 }, { unique: true, partialFilterExpression: { kind: { $in: ['earning', 'cash_collected'] } } })
 export const LedgerEntry = mongoose.model('LedgerEntry', ledgerEntrySchema)
 
+/** A commission override's partner lives in the login collection of the service's partner role. */
+const SERVICE_PARTNER_ROLE = { ambulance: 'driver', medicine: 'vendor', nursing: 'caretaker', lab: 'lab' }
+function commissionPartnerRef(doc) {
+  return ACCOUNT_MODEL_NAMES[SERVICE_PARTNER_ROLE[(doc ?? this)?.service]] || ACCOUNT_MODEL_NAMES.driver
+}
+
 /** Platform commission per service, optionally overridden for one partner. */
 const commissionRuleSchema = new Schema(
   {
     service: { type: String, enum: SERVICES, required: true },
-    partner: { type: Schema.Types.ObjectId, ref: 'User', default: null }, // null = default for the service
+    partner: { type: Schema.Types.ObjectId, ref: commissionPartnerRef, default: null }, // null = default for the service
     percent: { type: Number, required: true, min: 0, max: 100 },
     note: { type: String, default: '' },
     active: { type: Boolean, default: true },
@@ -84,7 +91,7 @@ export const CommissionRule = mongoose.model('CommissionRule', commissionRuleSch
 /** Money sent to a partner's bank. Marked paid by finance with the bank reference (UTR). */
 const payoutSchema = new Schema(
   {
-    user: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    user: { type: Schema.Types.ObjectId, ref: refByRoleField('role'), required: true },
     role: { type: String, required: true },
     amount: { type: Number, required: true, min: 1 },
     status: { type: String, enum: ['pending', 'paid', 'cancelled'], default: 'pending' },
@@ -124,7 +131,7 @@ const couponRedemptionSchema = new Schema(
   {
     coupon: { type: Schema.Types.ObjectId, ref: 'Coupon', required: true },
     code: String,
-    customer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    customer: { type: Schema.Types.ObjectId, ref: 'CustomerAccount', required: true },
     payment: { type: Schema.Types.ObjectId, ref: 'Payment', required: true, unique: true },
     discount: Number,
   },

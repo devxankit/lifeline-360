@@ -146,9 +146,23 @@ function AlertWatcher() {
 
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: colors.bg, primary: colors.teal } };
 
+const PUBLIC_PARTNER_ROUTES = new Set(['Splash', 'Login', 'Otp', 'RoleSelection']);
+function PartnerAuthWatcher() {
+  const { hydrated, session } = usePartnerStore();
+  useEffect(() => {
+    if (!hydrated || session.isLoggedIn || !navigationRef.isReady()) return;
+    const current = navigationRef.getCurrentRoute()?.name;
+    if (current && !PUBLIC_PARTNER_ROUTES.has(current)) {
+      navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+    }
+  }, [hydrated, session.isLoggedIn]);
+  return null;
+}
+
 export default function RootNavigator() {
   return (
     <NavigationContainer ref={navigationRef} theme={theme} onReady={syncStatusBar} onStateChange={syncStatusBar}>
+      <PartnerAuthWatcher />
       <AlertWatcher />
       <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }} initialRouteName="Splash">
         <Stack.Screen name="Splash" component={SplashScreen} options={{ animation: 'fade' }} />

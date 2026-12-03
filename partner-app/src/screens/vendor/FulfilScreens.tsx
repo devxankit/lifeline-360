@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { Bike, CheckCircle2, Minus, Phone, Plus, Search, Sparkles, X } from 'lucide-react-native';
 import { AppBar, BottomBar, Button, CheckBox, ProductThumb, T, colors, radius, rupees, service } from '../../ui';
 import { orderTotal, usePartnerStore } from '../../store/PartnerStore';
 import { Medicine, OrderItem } from '../../store/types';
+import { errorText } from '../../api/partner';
 import { OtpBoxes, RxPaper, Sheet } from '../../components/partner';
 import { tintFor } from '../../data/seed';
 
@@ -157,9 +158,10 @@ export function RxQuoteScreen() {
 export function PackingScreen() {
   const nav = useNavigation<any>();
   const route = useRoute<any>();
-  const { orders, catalogue, dispatch } = usePartnerStore();
+  const { orders, catalogue, dispatch, run } = usePartnerStore();
   const order = orders.find((o) => o.id === route.params?.id);
   const [swapFor, setSwapFor] = useState<OrderItem | null>(null);
+  const [busy, setBusy] = useState(false);
   if (!order) return null;
 
   const live = order.items.filter((i) => !i.unavailable);
@@ -217,11 +219,18 @@ export function PackingScreen() {
       </ScrollView>
       <BottomBar>
         <Button
-          title={ready ? 'Packed · ready for pickup' : `Pack ${live.length - packed} more`}
-          disabled={!ready}
-          onPress={() => {
-            dispatch({ type: 'MARK_READY', id: order.id, now: Date.now() });
-            nav.replace('OrderDetail', { id: order.id });
+          title={busy ? 'Updating…' : ready ? 'Packed · ready for pickup' : `Pack ${live.length - packed} more`}
+          disabled={!ready || busy}
+          onPress={async () => {
+            setBusy(true);
+            try {
+              await run({ type: 'MARK_READY', id: order.id, now: Date.now() });
+              nav.replace('OrderDetail', { id: order.id });
+            } catch (e) {
+              Alert.alert('Couldn’t update', errorText(e));
+            } finally {
+              setBusy(false);
+            }
           }}
           style={{ flex: 1 }}
         />

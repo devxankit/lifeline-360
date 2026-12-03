@@ -6,8 +6,11 @@ const point = z.object({
   lng: z.coerce.number().min(-180).max(180),
 })
 
+const placeId = z.string().trim().regex(/^[\w-]{10,300}$/, 'Choose the hospital again')
+
 export const ambulanceEstimateSchema = z.object({
   hospital: code.optional(),
+  hospitalPlaceId: placeId.optional(), // a hospital found through the map search
   pickupLocation: point.optional(),
 })
 
@@ -15,6 +18,7 @@ export const createAmbulanceSchema = z
   .object({
     ambulanceType: code,
     hospital: code.optional(), // Hospital.code from the catalogue
+    hospitalPlaceId: placeId.optional(), // a hospital found through the map search (Google place id)
     hospitalName: z.string().trim().max(200).optional(), // free text when the hospital isn't listed
     pickup: z.object({
       address: z.string({ error: 'Enter the pickup address' }).trim().min(5, 'Enter the pickup address').max(300),
@@ -31,7 +35,7 @@ export const createAmbulanceSchema = z
       })
       .default({}),
   })
-  .refine((v) => v.hospital || v.hospitalName, { path: ['hospital'], message: 'Choose where the patient should go' })
+  .refine((v) => v.hospital || v.hospitalPlaceId || v.hospitalName, { path: ['hospital'], message: 'Choose where the patient should go' })
 
 export const reasonSchema = z.object({ reason: z.string().trim().max(300).default('') })
 export const requiredReasonSchema = z.object({ reason: z.string({ error: 'Give a reason' }).trim().min(3, 'Give a reason').max(300) })

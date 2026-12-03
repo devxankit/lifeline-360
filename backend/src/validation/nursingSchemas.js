@@ -30,7 +30,11 @@ export const createNursingSchema = z.object({
 })
 
 export const rateSchema = z.object({ stars: z.coerce.number().int().min(1, 'Choose 1 to 5 stars').max(5), text: z.string().trim().max(500).optional() })
-export const availableSchema = z.object({ available: z.boolean() })
+export const availableSchema = z.object({
+  available: z.boolean(),
+  // GPS fix sent when going online; saved as the caretaker's base if none is on file.
+  location: point.optional(),
+})
 export const availabilitySchema = z.object({
   schedule: z.object({ sun: SLOTS, mon: SLOTS, tue: SLOTS, wed: SLOTS, thu: SLOTS, fri: SLOTS, sat: SLOTS }).partial().optional(),
   leaveDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(120).optional(),

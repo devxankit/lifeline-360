@@ -9,11 +9,13 @@
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "seed": "node src/scripts/seed.js",
+    "seed:demo": "node src/scripts/seedDemo.js",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test tests/unit",
     "test:api": "node tests/run-api-tests.mjs",
-    "backup": "bash scripts/backup-db.sh"
+    "backup": "bash scripts/backup-db.sh",
+    "migrate:logins": "node src/scripts/migrateLoginCollections.js"
   },
   "keywords": [],
   "author": "",

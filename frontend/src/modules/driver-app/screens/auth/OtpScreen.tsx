@@ -10,6 +10,7 @@ import { colors } from '../../theme';
 import { useDriverStore } from '../../store/DriverStore';
 import { authApi } from '../../api/auth';
 import { ApiError } from '../../api/client';
+import { registrationStack } from '../../navigation/registration';
 
 export default function OtpScreen() {
   const { bottom: safeBottom } = useSafeAreaInsets();
@@ -37,8 +38,9 @@ export default function OtpScreen() {
     setBusy(true);
     try {
       const status = await verifyOtp(phone, code);
-      const next = !status.isOnboarded ? 'DriverDetails' : status.kycStatus !== 'approved' ? 'KycPending' : 'MainTabs';
-      nav.reset({ index: 0, routes: [{ name: next }] });
+      // Still registering: open the first unfinished step (earlier ones stay underneath for Back).
+      if (!status.isOnboarded) nav.reset(registrationStack(status.state));
+      else nav.reset({ index: 0, routes: [{ name: status.kycStatus !== 'approved' ? 'KycPending' : 'MainTabs' }] });
     } catch (e) {
       const err = e as ApiError;
       setError(err.fieldErrors?.code || err.message);

@@ -181,13 +181,19 @@ export default function PartnersPage() {
                       </ul>
                     </div>
 
-                    <Button
-                      onClick={() => startRegistration(active.id)}
-                      icon="arrowRight"
-                      className="self-start"
-                    >
-                      Start registration
-                    </Button>
+                    <div className="flex flex-wrap gap-3">
+                      <Button
+                        onClick={() => startRegistration(active.id)}
+                        icon="arrowRight"
+                      >
+                        Start registration
+                      </Button>
+                      {active.portal && (
+                        <Button to={active.portal} variant="outline">
+                          Log in or sign up
+                        </Button>
+                      )}
+                    </div>
                   </motion.div>
                 </AnimatePresence>
               </div>

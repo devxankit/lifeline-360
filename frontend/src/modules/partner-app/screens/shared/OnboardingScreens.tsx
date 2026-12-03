@@ -8,7 +8,9 @@ import { useKyc } from '../../store/useKyc';
 import { roleTint } from '../../components/partner';
 import { CaptureTile } from '../../components/partner';
 import { dmyToIso, errorText, partnerApi, pickDocumentPhoto, type PickedFile } from '../../api/partner';
+import { currentLocation } from '../../api/caretaker';
 import { ApiError } from '../../api/client';
+import { authApi } from '../../api/auth';
 
 /* ------------------------------------------------------------ Basic details */
 
@@ -17,10 +19,30 @@ const LANGS = ['Kannada', 'Hindi', 'English', 'Tamil', 'Telugu', 'Malayalam'];
 /** Server field errors → the input they belong to (details.ownerName → ownerName). */
 const fieldErr = (errors: Record<string, string>, key: string) => errors[key] ?? errors[`details.${key}`];
 
+/** Top of each registration step: what happens next, and that progress is kept. */
+function RegistrationNote({ title, text }: { title: string; text: string }) {
+  return (
+    <View style={{ backgroundColor: colors.tealTint, borderColor: colors.tealLine, borderWidth: 1, borderRadius: radius.lg, padding: 12, marginBottom: 2 }}>
+      <T w="bold" size={13} color={colors.tealDeep}>
+        {title}
+      </T>
+      <T size={12} color={colors.tealDeep} lh={17} style={{ marginTop: 3 }}>
+        {text}
+      </T>
+    </View>
+  );
+}
+
 export function BasicDetailsScreen() {
   const nav = useNavigation<any>();
-  const { session, vendorProfile: v, caretakerProfile: c } = usePartnerStore();
+  const { session, dispatch, vendorProfile: v, caretakerProfile: c } = usePartnerStore();
   const { kyc, apply } = useKyc();
+  // Step 1 is opened with reset() after sign-in, so there is no screen to go back to: Back signs out and returns to login.
+  const signOut = () => {
+    authApi.logout();
+    dispatch({ type: 'LOGOUT', now: Date.now() });
+    nav.reset({ index: 0, routes: [{ name: 'Login' }] });
+  };
   const isVendor = session.role === 'vendor';
   const filled = kyc?.partner.profileCompleted;
 
@@ -53,6 +75,7 @@ export function BasicDetailsScreen() {
     setMessage('');
     try {
       const details = kyc?.partner.details ?? {};
+      const location = details.location ?? (await currentLocation());
       apply(
         await partnerApi.updateProfile(
           isVendor
@@ -60,13 +83,13 @@ export function BasicDetailsScreen() {
                 displayName: storeName.trim(),
                 city: city.trim(),
                 area: area.trim(),
-                details: { ...details, ownerName: owner.trim(), pharmacistName: pharmacist.trim(), address: address.trim(), pincode },
+                details: { ...details, ownerName: owner.trim(), pharmacistName: pharmacist.trim(), address: address.trim(), pincode, ...(location ? { location } : {}) },
               }
             : {
                 displayName: name.trim(),
                 city: city.trim(),
                 area: cArea.trim(),
-                details: { ...details, title: title.trim(), experienceYears: Number(exp) || 0, languages: langs },
+                details: { ...details, title: title.trim(), experienceYears: Number(exp) || 0, languages: langs, ...(location ? { location } : {}) },
               },
         ),
       );
@@ -82,8 +105,14 @@ export function BasicDetailsScreen() {
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: colors.white }}>
-      <AppBar title={isVendor ? 'Pharmacy details' : 'Your details'} subtitle="Step 1 of 2" />
+      <AppBar title={isVendor ? 'Pharmacy details' : 'Your details'} subtitle="Step 1 of 2" onBack={nav.canGoBack() ? undefined : signOut} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14 }}>
+        {!kyc || kyc.partner.status === 'draft' ? (
+          <RegistrationNote
+            title={filled ? 'Welcome back. Your registration is saved.' : 'Your account is created.'}
+            text="Finish these 2 steps and submit. Each step is saved when you tap Continue, and you go live once we verify your details."
+          />
+        ) : null}
         {isVendor ? (
           <>
             <Field label="Pharmacy name" value={storeName} onChangeText={setStoreName} error={fieldErr(errors, 'displayName')} />
@@ -179,6 +208,11 @@ export function KycDocumentsScreen() {
       <ScrollView
         contentContainerStyle={{ padding: 16 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await refresh(); setRefreshing(false); }} />}>
+        {status === 'draft' ? (
+          <View style={{ marginBottom: 14 }}>
+            <RegistrationNote title="Your details are saved." text="Upload the documents below and submit. Uploads are kept as you go, and you go live once we verify them." />
+          </View>
+        ) : null}
         {status === 'rejected' && kyc?.partner.rejectionReason ? (
           <View style={{ backgroundColor: colors.redSoft, borderRadius: radius.lg, padding: 14, marginBottom: 14, flexDirection: 'row', gap: 10 }}>
             <AlertTriangle size={18} color={colors.redText} />

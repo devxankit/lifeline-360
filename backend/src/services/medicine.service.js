@@ -3,9 +3,10 @@ import MedicineOrder, { MEDICINE_ACTIVE } from '../models/bookings/MedicineOrder
 import VendorItem from '../models/partners/VendorItem.js'
 import { Partner } from '../models/partners/index.js'
 import { Medicine } from '../models/catalog/index.js'
-import User from '../models/auth/User.js'
+import { VendorAccount } from '../models/auth/accounts.js'
 import { getSetting } from './settings.service.js'
-import { distanceKm, isPoint } from './geo.js'
+import { distanceKm, isPoint, sameCity } from './geo.js'
+import { addressLocation } from './maps.service.js'
 import { commissionPercent, recordJobEarning, split } from './ledger.service.js'
 import { recordCashPayment } from './payments.service.js'
 import { emitToOps, emitToUser } from '../sockets/index.js'
@@ -48,6 +49,8 @@ export function orderOut(o, viewer = 'customer') {
     readyAt: o.readyAt,
     deliveredAt: o.deliveredAt,
     cancelReason: o.cancelReason,
+    noVendorReason: o.noVendorReason || '',
+    noVendorMessage: o.status === 'no_vendor' ? noVendorMessage(o.noVendorReason, (o.items || []).map((i) => i.name)) : '',
   }
   if (viewer === 'customer') {
     return { ...base, address: o.address, vendor: o.vendor ? { name: o.vendorSnapshot?.name, area: o.vendorSnapshot?.area } : null, deliveryOtp: ['packing', 'ready'].includes(o.status) ? o.deliveryOtp : undefined }
@@ -114,9 +117,12 @@ async function newCode() {
 
 export async function createOrder(customerId, input) {
   if ((await getSetting('service.medicine.enabled')) === false) throw new ApiError(503, 'Medicine delivery is paused right now.', { code: 'SERVICE_OFF' })
-  const { items, totals, needsPrescription } = await priceCart(input.items)
+  const rxOnly = !input.items?.length && Boolean(input.prescriptionFileId)
+  const { items, totals, needsPrescription } = rxOnly
+    ? { items: [], totals: { items: 0, deliveryFee: 0, total: 0 }, needsPrescription: true }
+    : await priceCart(input.items)
   const minOrder = Number(await getSetting('medicine.minOrder')) || 0
-  if (totals.items < minOrder) throw ApiError.validation('Please correct the highlighted fields.', { items: `Minimum order is ₹${minOrder}` })
+  if (!rxOnly && totals.items < minOrder) throw ApiError.validation('Please correct the highlighted fields.', { items: `Minimum order is ₹${minOrder}` })
   if (needsPrescription && !input.prescriptionFileId) {
     throw ApiError.validation('Please correct the highlighted fields.', { prescriptionFileId: 'Upload a prescription for the medicines marked Rx' })
   }
@@ -126,6 +132,14 @@ export async function createOrder(customerId, input) {
       throw ApiError.validation('Please correct the highlighted fields.', { prescriptionFileId: 'Upload the prescription again' })
     }
   }
+  // Don't create an order no pharmacy can take: say why instead (rx-only orders just need a store in reach).
+  const location = await addressLocation(input.address)
+  const place = { ...input.address, location }
+  const { available, reason } = await availabilityNear(place, rxOnly ? undefined : items.map((i) => i.medicine))
+  if (rxOnly ? reason === 'out_of_range' || reason === 'no_open_store' : !available.length) {
+    const message = noVendorMessage(reason || 'not_stocked', items.map((i) => i.name))
+    throw new ApiError(422, message, { code: 'NOT_AVAILABLE_NEARBY', fieldErrors: { items: message } })
+  }
   const order = await MedicineOrder.create({
     code: await newCode(),
     customer: customerId,
@@ -133,7 +147,7 @@ export async function createOrder(customerId, input) {
     totals,
     needsPrescription,
     prescription: input.prescriptionFileId ? { file: input.prescriptionFileId, note: input.prescriptionNote || '' } : undefined,
-    address: { ...input.address, location: isPoint(input.address.location) ? input.address.location : undefined },
+    address: place,
     paymentMethod: input.paymentMethod,
     deliveryOtp: String(crypto.randomInt(1000, 10000)),
     timeline: [{ status: 'searching', by: 'customer' }],
@@ -145,26 +159,74 @@ export async function createOrder(customerId, input) {
 
 /* -------------------------------------------------------------- routing */
 
-/** Open, approved pharmacies not yet asked, ranked by items in stock then distance. */
-async function candidates(order) {
-  const asked = new Set(order.offers.map((o) => String(o.vendor)))
+/**
+ * Open, approved pharmacies that deliver to `place` (an address: `location`
+ * and/or `city` + `pincode`), each with its distance. A store delivers within
+ * the smaller of its own radius and `medicine.maxRadiusKm`. With no GPS on
+ * either side it falls back to the same pincode, else the same city.
+ */
+async function reachableVendors(place) {
   const radius = Number(await getSetting('medicine.maxRadiusKm')) || 8
   const vendors = await Partner.find({ role: 'vendor', status: 'approved', storeOpen: true }).select('user displayName area city details').lean()
-  const busyCounts = await MedicineOrder.aggregate([{ $match: { 'offer.vendor': { $in: vendors.map((v) => v.user) }, status: 'new' } }, { $group: { _id: '$offer.vendor', n: { $sum: 1 } } }])
-  const pending = new Set(busyCounts.map((b) => String(b._id)))
-  const stock = await VendorItem.find({ vendor: { $in: vendors.map((v) => v.user) }, medicine: { $in: order.items.map((i) => i.medicine) }, inStock: true }).lean()
-  const here = order.address?.location
+  const here = place?.location
   return vendors
-    .filter((v) => !asked.has(String(v.user)) && !pending.has(String(v.user)))
     .map((v) => {
-      const have = order.items.filter((i) => stock.some((s) => String(s.vendor) === String(v.user) && s.medicine === i.medicine && s.stock >= i.qty)).length
       const km = distanceKm(here, v.details?.location)
       const reach = Math.min(radius, Number(v.details?.deliveryRadiusKm) || radius)
-      // No GPS on either side: fall back to the same pincode, else the same city.
-      const near = km != null ? km <= reach : (order.address?.pincode && v.details?.pincode === order.address.pincode) || (order.address?.city && v.city?.toLowerCase() === order.address.city.toLowerCase())
-      return { vendor: v, km, have, near }
+      const near = km != null ? km <= reach : Boolean((place?.pincode && v.details?.pincode === place.pincode) || sameCity(v.city, place?.city))
+      return { vendor: v, km, near }
     })
-    .filter((c) => c.near && c.have > 0)
+    .filter((c) => c.near)
+}
+
+/**
+ * Which medicines can be delivered to `place` right now: the codes at least one
+ * reachable pharmacy has in stock (all codes, or only `codes`). `reason` says
+ * why nothing can be, when no store reaches the address.
+ */
+export async function availabilityNear(place, codes) {
+  const reachable = await reachableVendors(place)
+  if (!reachable.length) {
+    const anyOpen = await Partner.exists({ role: 'vendor', status: 'approved', storeOpen: true })
+    return { stores: 0, available: [], reason: anyOpen ? 'out_of_range' : 'no_open_store' }
+  }
+  const filter = { vendor: { $in: reachable.map((c) => c.vendor.user) }, inStock: true, stock: { $gt: 0 } }
+  if (codes) filter.medicine = { $in: codes }
+  const available = await VendorItem.distinct('medicine', filter)
+  return { stores: reachable.length, available, reason: available.length || (codes && !codes.length) ? null : 'not_stocked' }
+}
+
+/** Customer-facing words for a reason from availabilityNear / whyNoVendor. */
+export function noVendorMessage(reason, names = []) {
+  const what = names.length ? names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '') : 'these medicines'
+  return {
+    no_open_store: 'No partner pharmacy is open right now. Please try again a little later.',
+    out_of_range: 'No partner pharmacy delivers to this address yet.',
+    not_stocked: `No pharmacy near you has ${what} in stock right now.`,
+    all_declined: 'The pharmacies near you that have these medicines couldn’t take the order right now. Try again in a few minutes.',
+  }[reason] || 'No nearby pharmacy can take this order right now.'
+}
+
+/** Why routing found nobody, for the customer and the admin. */
+async function whyNoVendor(order) {
+  const codes = order.items.filter((i) => !i.unavailable).map((i) => i.medicine)
+  const { reason } = await availabilityNear(order.address, order.items.length ? codes : undefined)
+  // Somebody reachable stocks it, so they were all asked already (declined / timed out) or are busy.
+  return reason || 'all_declined'
+}
+
+/** Open, approved pharmacies that reach the order and weren't asked yet, ranked by items in stock then distance. */
+async function candidates(order) {
+  const asked = new Set(order.offers.map((o) => String(o.vendor)))
+  const reachable = await reachableVendors(order.address)
+  const users = reachable.map((c) => c.vendor.user)
+  const busyCounts = await MedicineOrder.aggregate([{ $match: { 'offer.vendor': { $in: users }, status: 'new' } }, { $group: { _id: '$offer.vendor', n: { $sum: 1 } } }])
+  const pending = new Set(busyCounts.map((b) => String(b._id)))
+  const stock = await VendorItem.find({ vendor: { $in: users }, medicine: { $in: order.items.map((i) => i.medicine) }, inStock: true }).lean()
+  return reachable
+    .filter((c) => !asked.has(String(c.vendor.user)) && !pending.has(String(c.vendor.user)))
+    .map((c) => ({ ...c, have: order.items.filter((i) => stock.some((st) => String(st.vendor) === String(c.vendor.user) && st.medicine === i.medicine && st.stock >= i.qty)).length }))
+    .filter((c) => order.items.length === 0 || c.have > 0)
     .sort((a, b) => b.have - a.have || (a.km ?? Infinity) - (b.km ?? Infinity))
 }
 
@@ -174,7 +236,8 @@ export async function routeNext(orderId) {
   const minutes = Number(await getSetting('ops.orderAcceptMinutes')) || 5
   const [next] = await candidates(order)
   if (!next) {
-    const none = await MedicineOrder.findOneAndUpdate({ _id: orderId, status: 'searching' }, { status: 'no_vendor', $push: { timeline: { status: 'no_vendor', by: 'system' } } }, { returnDocument: 'after' })
+    const reason = await whyNoVendor(order)
+    const none = await MedicineOrder.findOneAndUpdate({ _id: orderId, status: 'searching' }, { status: 'no_vendor', noVendorReason: reason, $push: { timeline: { status: 'no_vendor', by: 'system', note: reason } } }, { returnDocument: 'after' })
     if (none) await notify(none)
     return
   }
@@ -190,7 +253,7 @@ export async function routeNext(orderId) {
   )
   if (!offered) return
   emitToUser(String(next.vendor.user), 'vendor:order:new', await vendorView(offered))
-  push('vendor.new_order', next.vendor.user, { code: offered.code, items: offered.items.length, minutes }, { ref: { type: 'medicine', id: String(offered._id) }, dedupeKey: `vendor.new_order:${offered._id}:${next.vendor.user}` })
+  push('vendor.new_order', next.vendor.user, { code: offered.code, items: offered.items.length, minutes }, { ref: { type: 'medicine', id: String(offered._id) }, dedupeKey: `vendor.new_order:${offered._id}:${next.vendor.user}:${offered.offers.length}` })
   emitToOps('ops:order', orderOut(offered, 'admin'))
   clearTimer(orderId)
   timers.set(String(orderId), setTimeout(() => endOffer(orderId, next.vendor.user, 'timeout').catch(console.error), minutes * 60000 + 500))
@@ -283,7 +346,7 @@ export async function acceptOrder(vendorId, orderId, { items: edits } = {}) {
   const o = await vendorOrder(vendorId, orderId, ['new'])
   if (!o.offer?.expiresAt || o.offer.expiresAt < new Date()) throw new ApiError(409, 'This order is no longer available.', { code: 'OFFER_GONE' })
   const partner = await Partner.findOne({ user: vendorId, role: 'vendor' }).lean()
-  const user = await User.findById(vendorId).select('phone').lean()
+  const user = await VendorAccount.findById(vendorId).select('phone').lean()
 
   const { items, changed } = await applyEdits(o, edits, vendorId)
   const quote = changed || o.needsPrescription
@@ -415,7 +478,7 @@ export async function cancelOrder(orderId, { by, reason = '', customerId }) {
 export async function retryOrder(orderId, filter = {}) {
   const o = await MedicineOrder.findOneAndUpdate(
     { _id: orderId, status: 'no_vendor', ...filter },
-    { status: 'searching', offers: [], $push: { timeline: { status: 'searching', by: filter.customer ? 'customer' : 'admin', note: 'retry' } } },
+    { status: 'searching', offers: [], noVendorReason: '', $push: { timeline: { status: 'searching', by: filter.customer ? 'customer' : 'admin', note: 'retry' } } },
     { returnDocument: 'after' }
   )
   if (!o) throw new ApiError(409, 'This order can’t be retried', { code: 'NOT_RETRYABLE' })

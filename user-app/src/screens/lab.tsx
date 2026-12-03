@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { Check, Clock, Download, Droplet, FileText, FlaskConical, Search, Share2, Trash2, Utensils } from 'lucide-react-native';
 import T from '../components/T';
@@ -10,7 +10,6 @@ import { images, labItems, labSlots, nextDays } from '../data/catalog';
 import { useStore } from '../store/AppStore';
 import { rupees } from '../utils/format';
 import { LAB_STEP, labApi, localDay, type LabBooking, type LabTotals } from '../api/phase9';
-import { currentLocation } from '../api/ambulance';
 import { payForBooking } from '../api/payments';
 import { ApiError } from '../api/client';
 import { useCatalogVersion } from '../api/catalog';
@@ -217,7 +216,9 @@ export function LabScheduleScreen({ navigation }: any) {
     const person = patient === 'Self' ? { name: user?.name || 'Self', relation: 'Self' } : family.find((f) => f.name === patient);
     setPlacing(true);
     try {
-      const location = await currentLocation();
+      // The chosen address's own point (the server geocodes the address when there is none) — not the phone's GPS,
+      // which is wrong when ordering for another address.
+      const location = addr.location ?? null;
       const b = await labApi.create({
         items: items.map((x) => x.id),
         slotDate: date,
@@ -416,23 +417,40 @@ export function LabTrackingScreen({ route }: any) {
   const [b, setB] = useState<LabBooking | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const lastStatus = useRef<string | null>(null);
+  const terminalRef = useRef(false);
 
   const apply = useCallback(
     (next: LabBooking) => {
-      setB((prev) => {
-        if (prev && prev.status !== next.status && ['agent_assigned', 'sample_collected', 'report_ready'].includes(next.status)) {
-          notify({ title: LAB_STEP[next.status].title, text: next.code, service: 'lab' });
-        }
-        return next;
-      });
+      if (lastStatus.current && lastStatus.current !== next.status && ['agent_assigned', 'sample_collected', 'report_ready'].includes(next.status)) {
+        notify({ title: LAB_STEP[next.status].title, text: next.code, service: 'lab' });
+      }
+      lastStatus.current = next.status;
+      terminalRef.current = ['report_ready', 'cancelled'].includes(next.status);
+      setB(next);
       updateBooking(next.id, { status: LAB_STEP[next.status].badge, amount: next.totals.total });
     },
     [notify, updateBooking],
   );
-  const load = useCallback(() => labApi.get(id).then(apply).then(() => setError('')).catch((e) => setError(e.message)), [id, apply]);
+  const load = useCallback(
+    () =>
+      labApi
+        .get(id)
+        .then(apply)
+        .then(() => setError(''))
+        .catch((e) => {
+          if (e instanceof ApiError && (e.status === 401 || e.status === 404)) terminalRef.current = true;
+          setError(e.message);
+        }),
+    [id, apply],
+  );
   useEffect(() => {
+    terminalRef.current = false;
+    lastStatus.current = null;
     load();
-    const t = setInterval(load, 15000);
+    const t = setInterval(() => {
+      if (!terminalRef.current) load();
+    }, 15000);
     return () => clearInterval(t);
   }, [load]);
 

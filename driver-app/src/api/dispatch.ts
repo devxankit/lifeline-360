@@ -29,7 +29,15 @@ export type ServerTrip = {
   createdAt: string;
   timeline?: { status: string; at: string }[];
   offer?: { expiresAt: string; seconds: number; distanceToPickupKm: number | null; etaMinutes: number | null };
+  tripRoute?: RouteInfo | null;
+  liveRoute?: (RouteInfo & { leg: 'to_pickup' | 'to_hospital' }) | null;
+  /** ETA to the current target from the live route. */
+  eta?: { minutes: number; distanceKm: number } | null;
 };
+
+export type RouteInfo = { polyline: string | null; distanceMeters: number; durationSec: number; source: 'google' | 'estimate' };
+/** `trip:progress` — the server's ETA after each GPS fix. */
+export type TripProgress = { id: string; lat: number; lng: number; etaMinutes: number | null; distanceKm: number | null; leg: 'to_pickup' | 'to_hospital' | null };
 
 export const driverApi = {
   state: () => api<{ data: { presence: { online: boolean; onlineSince: string | null }; offer: ServerTrip | null; trip: ServerTrip | null } }>('GET', '/driver/state').then((r) => r.data),
@@ -64,9 +72,16 @@ export function toEmergencyRequest(t: ServerTrip): EmergencyRequest {
     hospitalAddress: t.hospital?.address || '',
     hospitalDistanceKm: t.distanceKm ?? 0,
     estimatedFare: t.fare?.estimate ?? 0,
+    driverShare: t.fare?.driverShare,
     serviceType: t.ambulanceTypeName || t.ambulanceType,
     createdAt: Date.parse(t.createdAt) || Date.now(),
     expiresAt: t.offer?.expiresAt ? Date.parse(t.offer.expiresAt) : undefined,
+    pickupLocation: t.pickup?.location,
+    hospitalLocation: t.hospital?.location,
+    tripRoute: t.tripRoute?.polyline ?? null,
+    liveRoute: t.liveRoute
+      ? { leg: t.liveRoute.leg, polyline: t.liveRoute.polyline, distanceKm: t.liveRoute.distanceMeters / 1000, minutes: Math.max(1, Math.round(t.liveRoute.durationSec / 60)) }
+      : null,
   };
 }
 
@@ -116,7 +131,7 @@ export function connectLive(handlers: Record<string, (data: any) => void>) {
   } else {
     socket = io(API_URL.replace(/\/api\/v1$/, ''), {
       path: '/api/socket.io',
-      transports: ['websocket'],
+      transports: ['websocket', 'polling'],
       auth: (cb) => {
         loadSession().then((s) => cb({ token: s?.accessToken }));
       },
@@ -126,7 +141,9 @@ export function connectLive(handlers: Record<string, (data: any) => void>) {
   for (const [event, fn] of Object.entries(handlers)) socket.on(event, fn);
   // An expired token is refused at connect; refresh it through any API call, then retry.
   socket.on('connect_error', () => {
-    driverApi.state().catch(() => {});
+    loadSession()
+      .then((s) => (s ? driverApi.state() : null))
+      .catch(() => {});
   });
   return socket;
 }
@@ -152,6 +169,29 @@ async function askLocationPermission() {
   return result === PermissionsAndroid.RESULTS.GRANTED;
 }
 
+/** The driver's own position, for the trip map (every fix, not throttled). */
+export type OwnPosition = { lat: number; lng: number; heading?: number };
+const ownListeners = new Set<(p: OwnPosition) => void>();
+let lastOwn: OwnPosition | null = null;
+export function onOwnLocation(fn: (p: OwnPosition) => void) {
+  ownListeners.add(fn);
+  if (lastOwn) fn(lastOwn);
+  return () => {
+    ownListeners.delete(fn);
+  };
+}
+
+const publishLocation = (pos: any) => {
+  const h = pos.coords.heading;
+  lastOwn = { lat: pos.coords.latitude, lng: pos.coords.longitude, heading: Number.isFinite(h) && h >= 0 ? h : lastOwn?.heading };
+  ownListeners.forEach((fn) => fn(lastOwn!));
+  if (Date.now() - lastSent < 4000) return;
+  lastSent = Date.now();
+  const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude, heading: pos.coords.heading ?? undefined, accuracy: pos.coords.accuracy ?? undefined };
+  if (socket?.connected) socket.emit('driver:location', loc);
+  else driverApi.sendLocation(loc).catch(() => {});
+};
+
 /**
  * Starts sending GPS every few seconds (over the socket, falling back to REST).
  * Returns false if the driver refused location access.
@@ -159,14 +199,9 @@ async function askLocationPermission() {
 export async function startLocation(): Promise<boolean> {
   if (watchId != null) return true;
   if (!(await askLocationPermission())) return false;
+  Geolocation.getCurrentPosition(publishLocation, () => {}, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
   watchId = Geolocation.watchPosition(
-    (pos) => {
-      if (Date.now() - lastSent < 4000) return;
-      lastSent = Date.now();
-      const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude, heading: pos.coords.heading ?? undefined, accuracy: pos.coords.accuracy ?? undefined };
-      if (socket?.connected) socket.emit('driver:location', loc);
-      else driverApi.sendLocation(loc).catch(() => {});
-    },
+    publishLocation,
     (err) => console.warn('[gps]', err.message),
     { enableHighAccuracy: true, distanceFilter: 20, interval: 5000, fastestInterval: 3000 },
   );

@@ -65,6 +65,17 @@ export const CATALOG_CONFIG = {
       { key: 'name', header: 'Medicine', render: nameCell('name', (r) => [r.maker, r.pack, r.addedByName && `Added by ${r.addedByName}`].filter(Boolean).join(' · ')) },
       { key: 'price', header: 'Price / MRP', render: (r) => `${rupees(r.price)} / ${rupees(r.mrp)}` },
       { key: 'rx', header: 'Rx', render: (r) => (r.rx ? <Badge tone="amber">Rx</Badge> : null) },
+      // Customers can only get a medicine some approved pharmacy has in stock: 0 means orders for it fail.
+      {
+        key: 'stockedBy',
+        header: 'Stocked by',
+        render: (r) =>
+          r.stockedBy == null ? null : r.stockedBy ? (
+            <span className="tabular-nums">{r.stockedBy} {r.stockedBy === 1 ? 'pharmacy' : 'pharmacies'}</span>
+          ) : (
+            <Badge tone="red">No pharmacy</Badge>
+          ),
+      },
       // Pharmacy-added medicines are saved hidden; switching them to Live approves them.
       { key: 'approval', header: '', render: (r) => (r.addedBy && !r.active ? <Badge tone="blue">Awaiting approval</Badge> : null) },
       codeCol,
@@ -90,7 +101,7 @@ export const CATALOG_CONFIG = {
   'lab-tests': {
     noun: 'Lab test',
     filters: [{ key: 'kind', label: 'Type', options: [{ value: 'package', label: 'Packages' }, { value: 'test', label: 'Single tests' }] }],
-    columns: [{ key: 'name', header: 'Test / package', render: nameCell('name', (r) => (r.kind === 'package' ? `Package · ${r.testsCount} tests` : 'Single test')) }, { key: 'price', header: 'Price / MRP', render: (r) => `${rupees(r.price)} / ${rupees(r.mrp)}` }, { key: 'turnaround', header: 'Reports', render: (r) => r.turnaround }, codeCol],
+    columns: [{ key: 'name', header: 'Test / package', render: nameCell('name', (r) => (r.kind === 'package' ? `Package · ${r.testsCount} tests` : 'Single test')) }, { key: 'labName', header: 'Offered by', render: (r) => r.labName || 'Lifeline 360' }, { key: 'price', header: 'Price / MRP', render: (r) => `${rupees(r.price)} / ${rupees(r.mrp)}` }, { key: 'turnaround', header: 'Reports', render: (r) => r.turnaround }, codeCol],
     fields: [
       { key: 'name', label: 'Name' },
       { key: 'kind', label: 'Type', type: 'select', default: 'test', options: [{ value: 'test', label: 'Single test' }, { value: 'package', label: 'Health package' }] },
@@ -102,6 +113,15 @@ export const CATALOG_CONFIG = {
       { key: 'preparation', label: 'Preparation', hint: 'e.g. 10–12 hours fasting' },
       { key: 'homeCollection', label: 'Home sample collection available', type: 'boolean', default: true },
       { key: 'includes', label: 'What’s included', type: 'lines' },
+      { key: 'category', label: 'Category code', hint: 'A code from Lab test categories, e.g. diabetes (optional)' },
+    ],
+  },
+  'lab-categories': {
+    noun: 'Lab test category',
+    columns: [{ key: 'name', header: 'Category', render: nameCell('name', 'description') }, codeCol],
+    fields: [
+      { key: 'name', label: 'Name' },
+      { key: 'description', label: 'Description', hint: 'Optional' },
     ],
   },
   'lab-slots': {
@@ -168,16 +188,29 @@ export const CATALOG_CONFIG = {
   },
   'blood-banks': {
     noun: 'Blood bank',
-    columns: [{ key: 'name', header: 'Blood bank', render: nameCell('name', (r) => [r.area, r.city].filter(Boolean).join(', ')) }, { key: 'hours', header: 'Hours', render: (r) => r.hours }, { key: 'stock', header: 'Units in stock', className: 'tabular-nums', render: (r) => Object.values(r.stock || {}).reduce((a, b) => a + b, 0) }, codeCol],
+    columns: [{ key: 'name', header: 'Blood bank', render: nameCell('name', (r) => [r.area, r.city].filter(Boolean).join(', ')) }, { key: 'hours', header: 'Hours', render: (r) => r.hours }, { key: 'stock', header: 'Units in stock', className: 'tabular-nums', render: (r) => Object.values(r.stock || {}).reduce((a, b) => a + b, 0) }, { key: 'accepting', header: 'Requests', render: (r) => (r.accepting === false ? <Badge tone="gray">Paused</Badge> : <Badge tone="green">Open</Badge>) }, {
+        key: 'partner',
+        header: 'Managed by',
+        render: (r) =>
+          r.partner ? (
+            <div>
+              <p>Bank (own panel)</p>
+              {r.loginPhone ? <p className="text-xs text-ink-500 tabular-nums">Login: {r.loginPhone}</p> : null}
+            </div>
+          ) : (
+            'Lifeline team'
+          ),
+      }, codeCol],
     fields: [
       { key: 'name', label: 'Name' },
-      { key: 'phone', label: 'Phone' },
+      { key: 'phone', label: 'Contact phone (shown to patients)', hint: 'Not the login number. A bank with its own panel signs in at /blood-bank with its login number, shown under “Managed by” in the list and on the Registrations tab.' },
       { key: 'city', label: 'City' },
       { key: 'area', label: 'Area' },
       { key: 'hours', label: 'Opening hours', default: 'Open 24 hours' },
       { key: 'address', label: 'Address', type: 'textarea', rows: 2 },
       { key: 'location', label: 'Map position', type: 'location' },
       { key: 'stock', label: 'Units available by blood group', type: 'stock' },
+      { key: 'accepting', label: 'Taking new requests', type: 'boolean', default: true },
     ],
   },
   'membership-plans': {

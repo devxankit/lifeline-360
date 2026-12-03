@@ -193,6 +193,9 @@ export type LabItem = {
   sample: string;
   prep: string;
   includes: string[];
+  /** The registered lab offering it (Laboratory panel); empty = Lifeline 360’s own partner labs. */
+  labId?: string;
+  labName?: string;
 };
 
 export const labItems: LabItem[] = [
@@ -246,7 +249,8 @@ export const ambulanceTypes = [
   { id: 'mortuary', name: 'Mortuary van', short: 'Mortuary', note: 'Freezer box for dignified transport.', eta: '20 min', fare: '₹1,800 – 2,400' },
 ];
 
-export const hospitals = [
+export type CatalogHospital = { id: string; name: string; area: string; distance: string; ayushman: boolean; emergency: boolean; location?: { lat: number; lng: number } };
+export const hospitals: CatalogHospital[] = [
   { id: 'h1', name: 'Manipal Hospital', area: 'Old Airport Road', distance: '5.8 km', ayushman: true, emergency: true },
   { id: 'h2', name: 'Sakra World Hospital', area: 'Bellandur', distance: '8.4 km', ayushman: false, emergency: true },
   { id: 'h3', name: 'St. John’s Medical College Hospital', area: 'Koramangala', distance: '6.9 km', ayushman: true, emergency: true },

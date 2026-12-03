@@ -160,6 +160,11 @@ export const env = {
     privateKey: process.env.FCM_PRIVATE_KEY || '',
   },
 
+  /** Google Maps Platform server key: geocoding, places, directions, ETAs. Empty = straight-line fallback. */
+  maps: {
+    googleApiKey: process.env.GOOGLE_MAPS_API_KEY || '',
+  },
+
   rateLimit: {
     windowMs: toInt(process.env.RATE_LIMIT_WINDOW_MS, 15 * 60 * 1000),
     /** Submissions per IP per window. The legacy PHP allowed 1 per 300s. */

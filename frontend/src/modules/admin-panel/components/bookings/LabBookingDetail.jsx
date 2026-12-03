@@ -76,8 +76,9 @@ export default function LabBookingDetail({ id, onClose, onChanged }) {
               {b.status === 'agent_assigned' ? <Btn variant="secondary" loading={busy} onClick={() => run(() => labBookingsApi.collected(bid))}>Sample collected</Btn> : null}
             </div>
           ) : null}
+          {b.labName ? <p className="rounded-lg bg-aqua-50 p-3 text-aqua-800">Booked from <strong>{b.labName}</strong>’s own catalogue — the lab runs collection, testing and the report from its Laboratory panel. Step in here only if needed.</p> : null}
           {b.lab?.name ? <p>Processing lab: <strong>{b.lab.name}</strong> · sent {formatDateTime(b.lab.sentAt)}</p> : null}
-          {write && ['sample_collected', 'processing'].includes(b.status) && labs.length ? (
+          {write && !b.labPartner && ['sample_collected', 'processing'].includes(b.status) && labs.length ? (
             <div className="flex flex-wrap items-end gap-2 rounded-lg border border-ink-200 p-3">
               <Field className="min-w-56 flex-1" label={b.lab?.name ? 'Move to another lab' : 'Send sample to a partner lab'} as="select" value={labCode} onChange={(e) => setLabCode(e.target.value)} hint="The lab sees it in their panel and uploads the report.">
                 <option value="">Choose a lab…</option>

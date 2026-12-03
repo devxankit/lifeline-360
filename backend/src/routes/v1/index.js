@@ -6,6 +6,9 @@ import partnerRoutes from './partner.routes.js'
 import appRoutes from './app.routes.js'
 import driverRoutes from './driver.routes.js'
 import meRoutes from './me.routes.js'
+import bloodbankRoutes from './bloodbank.routes.js'
+import labRoutes from './lab.routes.js'
+import mapsRoutes from './maps.routes.js'
 
 /**
  * API v1, grouped by audience (see docs/BACKEND-MASTER-PLAN.md):
@@ -14,6 +17,9 @@ import meRoutes from './me.routes.js'
  *   /partner  Driver + Partner apps: profile, bank, KYC documents
  *   /app      User app (customers): ambulance bookings
  *   /driver   Driver app: online status, location, offers, trips
+ *   /bloodbank  Blood Bank panel: availability, stock, requests
+ *   /lab      Laboratory panel: tests & packages, collections, reports, payments
+ *   /maps     Google Maps proxy for the apps: places, geocoding, routes
  */
 const router = Router()
 
@@ -23,6 +29,9 @@ router.use('/partner', partnerRoutes)
 router.use('/app', appRoutes)
 router.use('/driver', driverRoutes)
 router.use('/me', meRoutes)
+router.use('/bloodbank', bloodbankRoutes)
+router.use('/lab', labRoutes)
+router.use('/maps', mapsRoutes)
 router.use('/admin', adminRoutes)
 
 export default router

@@ -1,7 +1,8 @@
 import AmbulanceBooking from '../../models/bookings/AmbulanceBooking.js'
 import { AmbulanceType, Hospital } from '../../models/catalog/index.js'
 import { bookingOut, cancelBooking, createBooking, estimateFare, retryDispatch } from '../../services/dispatch.service.js'
-import { distanceKm, isPoint } from '../../services/geo.js'
+import { isPoint } from '../../services/geo.js'
+import { computeRoute, placeDetails } from '../../services/maps.service.js'
 import { getSetting } from '../../services/settings.service.js'
 import { ApiError } from '../../utils/ApiError.js'
 
@@ -13,18 +14,25 @@ const ensureServiceOn = async () => {
 
 /** POST /api/v1/app/ambulance/estimate — every active type with its fare for this trip. */
 export async function estimate(req, res) {
-  const { hospital: hospitalCode, pickupLocation } = req.body
-  let km = null
+  const { hospital: hospitalCode, hospitalPlaceId, pickupLocation } = req.body
+  let route = null
   if (hospitalCode && isPoint(pickupLocation)) {
     const h = await Hospital.findOne({ code: hospitalCode, active: true }).select('location').lean()
-    km = distanceKm(pickupLocation, h?.location)
+    route = await computeRoute(pickupLocation, h?.location)
+  } else if (hospitalPlaceId && isPoint(pickupLocation)) {
+    const p = await placeDetails(hospitalPlaceId)
+    route = await computeRoute(pickupLocation, p?.location)
   }
+  const km = route ? route.distanceMeters / 1000 : null
+  const byRoad = route?.source === 'google'
   const types = await AmbulanceType.find({ active: true }).sort({ sortOrder: 1 }).lean()
   res.json({
     success: true,
     data: {
       distanceKm: km == null ? null : Math.round(km * 10) / 10,
-      types: types.map((t) => ({ id: t.code, name: t.name, short: t.short, note: t.note, ...estimateFare(t, km) })),
+      durationMinutes: route ? Math.max(1, Math.round(route.durationSec / 60)) : null,
+      route, // pickup → hospital, for the booking map
+      types: types.map((t) => ({ id: t.code, name: t.name, short: t.short, note: t.note, ...estimateFare(t, km, { byRoad }) })),
     },
   })
 }

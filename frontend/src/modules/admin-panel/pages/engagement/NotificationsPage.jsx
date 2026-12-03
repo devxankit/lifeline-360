@@ -14,7 +14,7 @@ const AUDIENCES = [
   ['partners', 'All partners'],
   ['everyone', 'Everyone'],
 ]
-const TO_LABEL = { customer: 'Customer', driver: 'Driver', vendor: 'Pharmacy', caretaker: 'Caretaker', partner: 'Partner' }
+const TO_LABEL = { customer: 'Customer', driver: 'Driver', vendor: 'Pharmacy', caretaker: 'Caretaker', partner: 'Partner', blood_bank: 'Blood bank', lab: 'Laboratory' }
 
 /** Notifications: edit what each automatic message says, and send broadcasts. */
 export default function NotificationsPage() {

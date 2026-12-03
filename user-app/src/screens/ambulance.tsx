@@ -4,7 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Check, ChevronDown, LocateFixed, MessageSquare, Phone, Share2, ShieldCheck, Star, XCircle } from 'lucide-react-native';
 import T from '../components/T';
 import { AppBar, Button, Chip, Field, RadioDot } from '../components/ui';
-import { DesignedMap } from '../components/brand';
+import { LiveMap } from '../components/LiveMap';
+import { mapsApi } from '../api/maps';
 import { colors, radius, shadow } from '../theme';
 import { ambulanceTypes, hospitals } from '../data/catalog';
 import { useStore } from '../store/AppStore';
@@ -55,25 +56,99 @@ export function AmbulanceBookScreen({ navigation }: any) {
   const [pickHospital, setPickHospital] = useState(false);
   const [loc, setLoc] = useState<LatLng | null>(null);
   const [locating, setLocating] = useState(true);
+  /** Where the map should centre: the GPS fix, or a saved address the user picked. */
+  const [center, setCenter] = useState<LatLng | null>(null);
+  /** The point under the map's centre pin — the pickup sent with the booking. */
+  const [pin, setPin] = useState<LatLng | null>(null);
+  const [pinAddress, setPinAddress] = useState<string | null>(null);
+  const [trip, setTrip] = useState<{ km: number | null; min: number | null }>({ km: null, min: null });
   const [estimates, setEstimates] = useState<Record<string, TypeEstimate>>({});
+  const firstAddressId = useRef(addressId);
+  /** The user picked a hospital themselves: stop auto-choosing the nearest. */
+  const choseHospital = useRef(false);
+  const settled = useRef(0);
+  const geoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [busy, setBusy] = useState(false);
   const h = hospitals.find((x) => x.id === hospital) ?? hospitals[0];
   const t = ambulanceTypes.find((x) => x.id === type) ?? ambulanceTypes[0];
 
   // Pickup position from the phone's GPS (booking still works without it).
-  useEffect(() => {
+  const locate = () => {
+    setLocating(true);
     currentLocation()
-      .then(setLoc)
+      .then(async (p) => {
+        setLoc(p);
+        // No GPS: start from the saved address instead (the user can still drag the pin).
+        const start = p ?? addr?.location ?? (addr ? (await mapsApi.geocode(`${addr.line}, ${addr.area}, ${addr.city} ${addr.pincode}`).catch(() => null))?.location ?? null : null);
+        if (start) {
+          setCenter(start);
+          setPin(start);
+        }
+      })
       .finally(() => setLocating(false));
-  }, []);
+  };
+  useEffect(locate, []);
 
-  // Fares for this pickup → hospital from the admin's ambulance prices.
+  // A saved address chosen from the list: move the map (and pin) there.
   useEffect(() => {
-    ambulanceApi
-      .estimate(hospital, loc ?? undefined)
-      .then((r) => setEstimates(Object.fromEntries(r.types.map((x) => [x.id, x]))))
+    if (!addr || addressId === firstAddressId.current) return;
+    firstAddressId.current = addressId;
+    if (addr.location) {
+      setCenter(addr.location);
+      setPin(addr.location);
+      return;
+    }
+    mapsApi
+      .geocode(`${addr.line}, ${addr.area}, ${addr.city} ${addr.pincode}`)
+      .then((p) => {
+        if (!p) return;
+        setCenter(p.location);
+        setPin(p.location);
+      })
       .catch(() => {});
-  }, [hospital, loc]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addressId]);
+
+  // The pin settled: look up the street address under it (debounced).
+  const onPick = (p: LatLng) => {
+    if (settled.current++ === 0 && !center) return; // the map's first settle at the default view isn't a choice
+    setPin(p);
+    if (geoTimer.current) clearTimeout(geoTimer.current);
+    geoTimer.current = setTimeout(() => {
+      mapsApi
+        .reverseGeocode(p)
+        .then((place) => setPinAddress(place?.formattedAddress?.replace(/, India$/, '') ?? null))
+        .catch(() => {});
+    }, 400);
+  };
+
+  // Hospitals nearest the pickup first (straight line); road time for the chosen one comes from the estimate.
+  const kmTo = (x: (typeof hospitals)[number]) => {
+    if (!pin || !x.location) return null;
+    const rad = Math.PI / 180;
+    const a = Math.sin(((x.location.lat - pin.lat) * rad) / 2) ** 2 + Math.cos(pin.lat * rad) * Math.cos(x.location.lat * rad) * Math.sin(((x.location.lng - pin.lng) * rad) / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(a));
+  };
+  const nearby = [...hospitals].sort((a, b) => (kmTo(a) ?? Infinity) - (kmTo(b) ?? Infinity));
+  useEffect(() => {
+    if (!pin || choseHospital.current || !nearby[0] || kmTo(nearby[0]) == null) return;
+    if (nearby[0].id !== hospital) setHospital(nearby[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pin, catalogVersion]);
+
+  // Fares for this pickup → hospital by road, from the admin's ambulance prices.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      ambulanceApi
+        .estimate(hospital, pin ?? undefined)
+        .then((r) => {
+          setEstimates(Object.fromEntries(r.types.map((x) => [x.id, x])));
+          setTrip({ km: r.distanceKm, min: r.durationMinutes });
+        })
+        .catch(() => {});
+    }, 300);
+    return () => clearTimeout(t);
+  }, [hospital, pin]);
 
   const book = async () => {
     setBusy(true);
@@ -81,7 +156,7 @@ export function AmbulanceBookScreen({ navigation }: any) {
       const b = await ambulanceApi.create({
         ambulanceType: t.id,
         hospital: h.id,
-        pickup: { address: addr ? `${addr.line}, ${addr.area}, ${addr.city}` : 'Current location', location: loc ?? undefined },
+        pickup: { address: pinAddress ?? (addr ? `${addr.line}, ${addr.area}, ${addr.city}` : 'Current location'), location: pin ?? loc ?? undefined },
         patient: { condition: condition ?? '' },
       });
       addBooking({
@@ -117,7 +192,10 @@ export function AmbulanceBookScreen({ navigation }: any) {
     <View style={{ flex: 1, backgroundColor: '#EEF0EE' }}>
       <StatusBar barStyle="dark-content" />
       <View style={{ height: 300 }}>
-        <DesignedMap showRoute={false} height={300} />
+        <LiveMap pick pickup={center} onPick={onPick} height={300} />
+        <Pressable onPress={locate} accessibilityLabel="Use my location" style={{ position: 'absolute', bottom: 32, right: 16, width: 44, height: 44, borderRadius: 22, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', ...shadow.raised }}>
+          <LocateFixed size={20} color={loc ? colors.teal : colors.muted} />
+        </Pressable>
         <Pressable onPress={() => navigation.goBack()} accessibilityLabel="Back" style={{ position: 'absolute', top: insets.top + 8, left: 16, width: 44, height: 44, borderRadius: 22, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', ...shadow.raised }}>
           <ArrowLeft size={20} color={colors.ink} />
         </Pressable>
@@ -133,8 +211,8 @@ export function AmbulanceBookScreen({ navigation }: any) {
             <Pressable onPress={() => navigation.navigate('Addresses', { select: true })} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12 }}>
               <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.teal }} />
               <View style={{ flex: 1 }}>
-                <T size={11} color={colors.muted}>Pickup{locating ? ' · finding your location…' : loc ? ' · GPS location shared' : ' · location off'}</T>
-                <T w="semibold" size={14} numberOfLines={1}>{addr ? `${addr.line}, ${addr.area}` : 'Current location'}</T>
+                <T size={11} color={colors.muted}>Pickup{locating ? ' · finding your location…' : pin ? ' · move the map to adjust the pin' : ' · location off'}</T>
+                <T w="semibold" size={14} numberOfLines={1}>{pinAddress ?? (addr ? `${addr.line}, ${addr.area}` : 'Current location')}</T>
               </View>
               <LocateFixed size={18} color={loc ? colors.teal : colors.muted} />
             </Pressable>
@@ -142,7 +220,7 @@ export function AmbulanceBookScreen({ navigation }: any) {
             <Pressable onPress={() => setPickHospital(true)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12 }}>
               <View style={{ width: 10, height: 10, borderRadius: 2, backgroundColor: colors.ink }} />
               <View style={{ flex: 1 }}>
-                <T size={11} color={colors.muted}>Hospital</T>
+                <T size={11} color={colors.muted}>Hospital{trip.km != null ? ` · ${trip.km} km${trip.min != null ? ` · ~${trip.min} min by road` : ''}` : ''}</T>
                 <T w="semibold" size={14} numberOfLines={1}>{h ? `${h.name}, ${h.area}` : 'Choose a hospital'}</T>
               </View>
               <ChevronDown size={18} color={colors.ink2} />
@@ -189,11 +267,11 @@ export function AmbulanceBookScreen({ navigation }: any) {
           <View style={{ alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: colors.lineStrong, marginBottom: 10 }} />
           <T w="bold" size={17} style={{ marginBottom: 6 }}>Choose hospital</T>
           <ScrollView>
-            {hospitals.map((x) => (
-              <Pressable key={x.id} onPress={() => { setHospital(x.id); setPickHospital(false); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#EEF0EF' }}>
+            {nearby.map((x) => (
+              <Pressable key={x.id} onPress={() => { choseHospital.current = true; setHospital(x.id); setPickHospital(false); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#EEF0EF' }}>
                 <View style={{ flex: 1 }}>
                   <T w="semibold" size={14}>{x.name}</T>
-                  <T size={12} color={colors.muted}>{x.area}{x.distance && x.distance !== x.area ? ` · ${x.distance}` : ''}{x.ayushman ? ' · Ayushman card accepted' : ''}</T>
+                  <T size={12} color={colors.muted}>{x.area}{kmTo(x) != null ? ` · ${kmTo(x)!.toFixed(1)} km` : x.distance && x.distance !== x.area ? ` · ${x.distance}` : ''}</T>
                 </View>
                 <RadioDot on={x.id === hospital} />
               </Pressable>
@@ -207,10 +285,15 @@ export function AmbulanceBookScreen({ navigation }: any) {
 
 /* ------------------------------------------------------------- Searching */
 
+const findLocalBooking = (bookings: any[], paramId: string) => bookings.find((x) => x.id === paramId || x.meta?.serverId === paramId);
+const resolveServerId = (local: any, paramId: string) =>
+  local?.meta?.serverId ?? (/^[a-f\d]{24}$/i.test(String(paramId || '')) ? String(paramId) : undefined);
+
 export function AmbulanceSearchingScreen({ navigation, route }: any) {
   const { bookings } = useStore();
-  const local = bookings.find((x) => x.id === route.params.id);
-  const serverId: string | undefined = local?.meta?.serverId;
+  const local = findLocalBooking(bookings, route.params.id);
+  const serverId = resolveServerId(local, route.params.id);
+  const localId = local?.id ?? route.params.id;
   const sync = useSyncLocal();
   const [noDriver, setNoDriver] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -227,10 +310,10 @@ export function AmbulanceSearchingScreen({ navigation, route }: any) {
     return followBooking(
       serverId,
       (b) => {
-        sync(route.params.id, b);
+        if (local) sync(localId, b);
         setNoDriver(b.status === 'no_driver');
-        if (['accepted', 'arrived', 'on_board', 'reached'].includes(b.status)) navigation.replace('AmbulanceTracking', { id: route.params.id });
-        else if (b.status === 'completed') navigation.replace('TripComplete', { id: route.params.id });
+        if (['accepted', 'arrived', 'on_board', 'reached'].includes(b.status)) navigation.replace('AmbulanceTracking', { id: localId });
+        else if (b.status === 'completed') navigation.replace('TripComplete', { id: localId });
         else if (b.status === 'cancelled') navigation.goBack();
       },
       () => {},
@@ -303,14 +386,15 @@ export function AmbulanceSearchingScreen({ navigation, route }: any) {
 
 /* -------------------------------------------------------------- Tracking */
 
-/** Where the ambulance is drawn along the designed map's route (pickup sits at 35%). */
+/** Trip progress bar: where each stage starts (the live route fills in between). */
 const PROGRESS: Partial<Record<AmbulanceBooking['status'], number>> = { accepted: 0.15, arrived: 0.35, on_board: 0.65, reached: 1, completed: 1 };
 
 export function AmbulanceTrackingScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const { bookings, notify } = useStore();
-  const local = bookings.find((x) => x.id === route.params.id);
-  const serverId: string | undefined = local?.meta?.serverId;
+  const local = findLocalBooking(bookings, route.params.id);
+  const serverId = resolveServerId(local, route.params.id);
+  const localId = local?.id ?? route.params.id;
   const sync = useSyncLocal();
   const [b, setB] = useState<AmbulanceBooking | null>(null);
   const [pos, setPos] = useState<DriverPosition | null>(null);
@@ -322,12 +406,13 @@ export function AmbulanceTrackingScreen({ navigation, route }: any) {
       serverId,
       (next) => {
         setB(next);
-        sync(route.params.id, next);
+        if (local) sync(localId, next);
         if (lastStatus.current && lastStatus.current !== next.status && next.status === 'arrived') {
           notify({ title: 'Ambulance has arrived', text: `${next.driver?.name ?? 'Your driver'} is at your pickup point`, service: 'ambulance' });
         }
         lastStatus.current = next.status;
-        if (next.status === 'completed') navigation.replace('TripComplete', { id: route.params.id });
+        if (next.status === 'searching' || next.status === 'no_driver') navigation.replace('AmbulanceSearching', { id: localId });
+        if (next.status === 'completed') navigation.replace('TripComplete', { id: localId });
         if (next.status === 'cancelled') {
           Alert.alert('Ambulance cancelled', next.cancelReason || 'This trip was cancelled.');
           navigation.navigate('Main');
@@ -338,14 +423,22 @@ export function AmbulanceTrackingScreen({ navigation, route }: any) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverId]);
 
-  if (!local) return null;
-  const status = b?.status ?? (local.meta?.stage as AmbulanceBooking['status']) ?? 'accepted';
+  if (!local && !b) return null;
+  const status = b?.status ?? (local?.meta?.stage as AmbulanceBooking['status']) ?? 'accepted';
   const toPickup = status === 'accepted';
-  const eta = pos?.etaMinutes;
-  const hospitalName = b?.hospital?.name ?? hospitals.find((x) => x.id === local.meta?.hospitalId)?.name ?? 'hospital';
+  const eta = pos?.etaMinutes ?? b?.eta?.minutes;
+  const kmLeft = pos?.distanceKm ?? b?.eta?.distanceKm;
+  const vehicle = pos ?? b?.driverLocation ?? null;
+  const liveLeg = toPickup ? 'to_pickup' : 'to_hospital';
+  const routeLine = b?.liveRoute?.leg === liveLeg ? b.liveRoute.polyline : status === 'arrived' || status === 'on_board' ? b?.tripRoute?.polyline : null;
+  // Fill the bar within the current leg from the distance left on the live route.
+  const legKm = b?.liveRoute?.leg === liveLeg ? b.liveRoute.distanceMeters / 1000 : null;
+  const legShare = legKm && kmLeft != null ? Math.max(0, Math.min(1, 1 - kmLeft / legKm)) : 0;
+  const progress = status === 'accepted' ? 0.15 + 0.2 * legShare : status === 'on_board' ? 0.65 + 0.35 * legShare : PROGRESS[status] ?? 0.15;
+  const hospitalName = b?.hospital?.name ?? hospitals.find((x) => x.id === local?.meta?.hospitalId)?.name ?? 'hospital';
   const headline =
     status === 'arrived' ? 'Ambulance has arrived' : status === 'reached' ? 'Reached the hospital' : toPickup ? (eta ? `Arriving in ${eta} min` : 'Driver is on the way') : eta ? `Reaching hospital in ${eta} min` : 'On the way to hospital';
-  const driverName = b?.driver?.name ?? local.meta?.driver ?? 'Your driver';
+  const driverName = b?.driver?.name ?? local?.meta?.driver ?? 'Your driver';
   const initials = driverName.split(' ').map((w: string) => w[0]).slice(0, 2).join('').toUpperCase();
   const canCancel = ['searching', 'accepted', 'arrived'].includes(status);
 
@@ -370,9 +463,16 @@ export function AmbulanceTrackingScreen({ navigation, route }: any) {
   return (
     <View style={{ flex: 1, backgroundColor: '#EEF0EE' }}>
       <StatusBar barStyle="dark-content" />
-      <View style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
-        <DesignedMap progress={PROGRESS[status] ?? 0.15} destinationLabel={hospitalName.split(' ').slice(0, 2).join(' ')} height={560} />
-      </View>
+      <LiveMap
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+        pickup={b?.pickup?.location}
+        destination={b?.hospital?.location}
+        destinationLabel={hospitalName.split(' ').slice(0, 3).join(' ')}
+        vehicle={vehicle}
+        route={routeLine}
+        fitDestination={!toPickup}
+        edgePadding={{ top: insets.top + 70, right: 50, bottom: 400, left: 50 }}
+      />
       <Pressable onPress={() => navigation.navigate('Main')} accessibilityLabel="Back to home" style={{ position: 'absolute', top: insets.top + 8, left: 16, width: 44, height: 44, borderRadius: 22, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', ...shadow.raised }}>
         <ArrowLeft size={20} color={colors.ink} />
       </Pressable>
@@ -387,7 +487,7 @@ export function AmbulanceTrackingScreen({ navigation, route }: any) {
           <View style={{ flex: 1 }}>
             <T w="extrabold" size={22}>{headline}</T>
             <T size={13} color={colors.ink2} style={{ marginTop: 2 }}>
-              {toPickup ? (pos?.distanceKm != null ? `${pos.distanceKm} km away` : 'Live location appears once the driver moves') : `On the way to ${hospitalName}`}
+              {toPickup ? (kmLeft != null ? `${kmLeft} km away by road` : 'Live location appears once the driver moves') : status === 'on_board' && kmLeft != null ? `${kmLeft} km to ${hospitalName}` : `On the way to ${hospitalName}`}
             </T>
           </View>
           <View style={{ paddingHorizontal: 9, paddingVertical: 5, borderRadius: 6, backgroundColor: colors.redSoft }}>
@@ -395,7 +495,7 @@ export function AmbulanceTrackingScreen({ navigation, route }: any) {
           </View>
         </View>
         <View style={{ height: 4, borderRadius: 2, backgroundColor: colors.line }}>
-          <View style={{ width: `${Math.round((PROGRESS[status] ?? 0.15) * 100)}%`, height: 4, borderRadius: 2, backgroundColor: colors.teal }} />
+          <View style={{ width: `${Math.round(progress * 100)}%`, height: 4, borderRadius: 2, backgroundColor: colors.teal }} />
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: colors.tealSoft ?? colors.surface2, alignItems: 'center', justifyContent: 'center' }}>
@@ -440,8 +540,8 @@ function Action({ label, icon, onPress }: { label: string; icon: React.ReactNode
 export function TripCompleteScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const { bookings, updateBooking, user } = useStore();
-  const local = bookings.find((x) => x.id === route.params.id);
-  const serverId: string | undefined = local?.meta?.serverId;
+  const local = findLocalBooking(bookings, route.params.id);
+  const serverId = resolveServerId(local, route.params.id);
   const [b, setB] = useState<AmbulanceBooking | null>(null);
   const [stars, setStars] = useState(0);
   const [coupon, setCoupon] = useState('');

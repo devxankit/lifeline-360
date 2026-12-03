@@ -1,20 +1,31 @@
 import { CATALOG, CATALOG_KEYS } from '../../config/catalogRegistry.js'
 import { ApiError } from '../../utils/ApiError.js'
+import { Partner } from '../../models/partners/index.js'
 
-const HIDDEN = new Set(['_id', '__v', 'createdAt', 'updatedAt', 'active', 'sortOrder'])
+const HIDDEN = new Set(['_id', '__v', 'createdAt', 'updatedAt', 'active', 'sortOrder', 'partner'])
 
 /** Public shape: `id` is the stable code; internal fields dropped. */
 function toPublic(doc) {
   const out = { id: doc.code }
-  for (const [k, v] of Object.entries(doc)) if (!HIDDEN.has(k) && k !== 'code') out[k] = v
+  for (const [k, v] of Object.entries(doc)) {
+    if (k === 'lab' && doc.labName !== undefined) out.labId = v ? String(v) : '' // lab tests: which registered lab offers it
+    else if (!HIDDEN.has(k) && k !== 'code') out[k] = v
+  }
   return out
 }
 
 const sortFor = (r) => r.publicSort || { sortOrder: 1, createdAt: 1 }
 
+/** Lab tests show only while their lab is approved (Lifeline's own tests always show). */
+async function visibleLabTests() {
+  const approved = await Partner.find({ role: 'lab', status: 'approved', 'details.homeCollection': { $ne: false } }).distinct('_id')
+  return { $or: [{ lab: null }, { lab: { $in: approved } }] }
+}
+
 async function activeItems(key, extraFilter = {}) {
   const r = CATALOG[key]
-  return (await r.Model.find({ active: true, ...extraFilter }).sort(sortFor(r)).lean()).map(toPublic)
+  const scope = key === 'lab-tests' ? await visibleLabTests() : {}
+  return (await r.Model.find({ active: true, ...scope, ...extraFilter }).sort(sortFor(r)).lean()).map(toPublic)
 }
 
 /**
@@ -44,7 +55,8 @@ export async function list(req, res) {
     if (v === undefined || v === '') continue
     filter[f] = v === 'true' ? true : v === 'false' ? false : String(v)
   }
-  res.set('Cache-Control', 'public, max-age=60')
+  // Blood stock changes minute to minute: the "check availability" step must see it live.
+  res.set('Cache-Control', req.params.resource === 'blood-banks' ? 'no-store' : 'public, max-age=60')
   res.json({ success: true, data: await activeItems(req.params.resource, filter) })
 }
 

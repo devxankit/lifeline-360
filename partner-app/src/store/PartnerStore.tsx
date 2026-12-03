@@ -176,7 +176,7 @@ export type Action =
   | { type: 'SET_NOTES'; id: string; notes: string }
   | { type: 'COMPLETE_BOOKING'; id: string; now: number; otp?: string; cashCollected?: boolean }
   /** Caretaker data from the server (Phase 8). */
-  | { type: 'CARETAKER_SYNC'; bookings?: Booking[]; available?: boolean; schedule?: Partial<WeeklySchedule>; leaveDates?: string[]; services?: string[] }
+  | { type: 'CARETAKER_SYNC'; bookings?: Booking[]; available?: boolean; schedule?: Partial<WeeklySchedule>; leaveDates?: string[]; services?: string[]; catalog?: { id: string; name: string; unit: string; rate: number }[] }
   | { type: 'CARETAKER_BOOKING'; booking: Booking }
   /** The server inbox (Phase 10) replaces the phone's list. */
   | { type: 'NOTIFICATIONS_SYNC'; items: AppNotification[] }
@@ -374,6 +374,16 @@ export function reducer(s: PartnerState, a: Action): PartnerState {
       if (a.available != null) next = { ...next, isAvailable: a.available };
       if (a.schedule) next = { ...next, schedule: { ...next.schedule, ...a.schedule } };
       if (a.leaveDates) next = { ...next, leaveDates: a.leaveDates };
+      // The admin catalogue decides which services exist; keep the caretaker's own rate and switch.
+      if (a.catalog && a.catalog.length) {
+        next = {
+          ...next,
+          services: a.catalog.map((c) => {
+            const mine = next.services.find((x) => x.id === c.id);
+            return { id: c.id, name: c.name, unit: c.unit || mine?.unit || '', rate: mine?.rate ?? c.rate, enabled: mine?.enabled ?? false };
+          }),
+        };
+      }
       if (a.services && a.services.length) next = { ...next, services: next.services.map((x) => ({ ...x, enabled: a.services!.includes(x.id) })) };
       return next;
     }
@@ -723,11 +733,11 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
     if (!hydrated || !isCaretaker) return;
     caretakerApi
       .state()
-      .then((st) => localDispatch({ type: 'CARETAKER_SYNC', available: st.available, schedule: st.schedule, leaveDates: st.leaveDates, services: st.services }))
+      .then((st) => localDispatch({ type: 'CARETAKER_SYNC', available: st.available, schedule: st.schedule, leaveDates: st.leaveDates, services: st.services, catalog: st.catalog }))
       .catch(() => undefined);
     if (!caretakerLive) return;
     syncBookings();
-    const id = setInterval(syncBookings, 10000);
+    const id = setInterval(syncBookings, 5000);
     return () => clearInterval(id);
   }, [hydrated, isCaretaker, caretakerLive, syncBookings]);
 
@@ -754,7 +764,7 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
     if (!vendorLive) return;
     vendorApi.store().then((st) => localDispatch({ type: 'VENDOR_SYNC', open: st.open })).catch(() => undefined);
     syncOrders();
-    const id = setInterval(syncOrders, 8000);
+    const id = setInterval(syncOrders, 5000);
     return () => clearInterval(id);
   }, [hydrated, isVendor, vendorLive, syncOrders]);
 
@@ -817,7 +827,7 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
         syncBookings();
         caretakerApi
           .state()
-          .then((st) => localDispatch({ type: 'CARETAKER_SYNC', available: st.available, schedule: st.schedule, leaveDates: st.leaveDates, services: st.services }))
+          .then((st) => localDispatch({ type: 'CARETAKER_SYNC', available: st.available, schedule: st.schedule, leaveDates: st.leaveDates, services: st.services, catalog: st.catalog }))
           .catch(() => undefined);
       }
     },
@@ -898,7 +908,7 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
             localDispatch(a);
         }
       } catch (e) {
-        if (a.type === 'HANDOVER') throw e;
+        if (a.type === 'HANDOVER' || a.type === 'ACCEPT_ORDER' || a.type === 'MARK_READY') throw e;
         Alert.alert('Couldn’t update', errorText(e));
         syncOrders();
         if (a.type === 'UPSERT_MEDICINE' || a.type === 'SET_IN_STOCK') {

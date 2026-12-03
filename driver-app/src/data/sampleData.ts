@@ -42,10 +42,17 @@ export interface EmergencyRequest {
   hospitalAddress: string;
   hospitalDistanceKm: number;
   estimatedFare: number;
+  driverShare?: number;
   serviceType: string;
   createdAt: number;
   /** When the server stops waiting for this driver (live offers only). */
   expiresAt?: number;
+  pickupLocation?: { lat: number; lng: number };
+  hospitalLocation?: { lat: number; lng: number };
+  /** Pickup → hospital road route (encoded polyline). */
+  tripRoute?: string | null;
+  /** The route the driver is on now, from the server (encoded polyline). */
+  liveRoute?: { leg: 'to_pickup' | 'to_hospital'; polyline: string | null; distanceKm: number; minutes: number } | null;
 }
 
 export interface TripRecord {

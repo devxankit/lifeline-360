@@ -547,3 +547,28 @@
   align-items: center;
   justify-content: center;
 }
+
+/* ---- Bottom navigation (LumaBar, src/components/ui/futuristic-nav.tsx) ---- */
+
+/* Badge and tooltip text in the apps' bold face (each weight is its own family). */
+.ll-shell .luma-strong {
+  font-family:
+    'PlusJakartaSans-Bold',
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+}
+
+/* Soft "live" pulse behind a status dot (driver online state). */
+.ll-shell .ll-ping {
+  animation: ll-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+@keyframes ll-ping {
+  75%,
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}

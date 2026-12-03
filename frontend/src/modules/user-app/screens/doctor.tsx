@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, StatusBar, View } from '@/modules/app-kit/rn';
 import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
-import { BadgeCheck, Calendar, Clock, Heart, MapPin, MessageSquare, Mic, MicOff, PhoneOff, Search, Share2, SwitchCamera, Video, VideoOff, Wallet } from 'lucide-react';
+import { ArrowUpDown, BadgeCheck, Calendar, Clock, Heart, MapPin, MessageSquare, Mic, MicOff, PhoneOff, Search, Share2, Stethoscope, SwitchCamera, Video, VideoOff } from 'lucide-react';
 import T from '../components/T';
-import { AppBar, Avatar, BottomBar, Button, Chip, IconButton, InfoRow, RadioDot, Rating, Section, StatusBadge } from '../components/ui';
+import { AppBar, Avatar, BottomBar, Button, Chip, ChipRow, EmptyState, IconButton, InfoRow, RadioDot, Rating, Section, StatusBadge } from '../components/ui';
 import { PatientPicker } from '../components/pickers';
-import { colors, radius } from '../theme';
+import { colors, radius, shadow } from '../theme';
 import { doctors, nextDays, slotsFor, specialties } from '../data/catalog';
 import { useStore } from '../store/AppStore';
 import { rupees } from '../utils/format';
@@ -41,64 +41,71 @@ export function FindDoctorScreen({ navigation, route }: any) {
         border={false}
         right={
           <IconButton label="Search" onPress={() => navigation.navigate('Search')}>
-            <Search size={21} color={colors.ink} />
+            <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.tealTint, alignItems: 'center', justifyContent: 'center' }}>
+              <Search size={19} color={colors.teal} />
+            </View>
           </IconButton>
         }
       />
-      <View style={{ backgroundColor: colors.white, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 22 }}>
-          {tabs.map((t) => {
-            const on = t.id === spec;
-            return (
-              <Pressable key={t.id} onPress={() => setSpec(t.id)} style={{ height: 42, justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: on ? colors.teal : 'transparent' }}>
-                <T w={on ? 'bold' : 'semibold'} size={14} color={on ? colors.teal : colors.muted}>
-                  {t.label}
-                </T>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+      <View style={{ backgroundColor: colors.white, borderBottomWidth: 1, borderBottomColor: colors.line, ...shadow.card }}>
+        <ChipRow style={{ paddingTop: 2, paddingBottom: 6 }}>
+          {tabs.map((t) => (
+            <Chip key={t.id} label={t.label} active={t.id === spec} onPress={() => setSpec(t.id)} />
+          ))}
+        </ChipRow>
+        <ChipRow style={{ paddingTop: 4, paddingBottom: 12 }}>
+          <Chip
+            icon={<ArrowUpDown size={14} color={colors.ink2} />}
+            label={sort === 'relevance' ? 'Sort: Relevance' : sort === 'fee' ? 'Sort: Lowest fee' : 'Sort: Experience'}
+            onPress={() => setSort(sort === 'relevance' ? 'fee' : sort === 'fee' ? 'exp' : 'relevance')}
+            style={{ backgroundColor: colors.surface2, borderColor: colors.surface2 }}
+          />
+          <Chip icon={<Clock size={14} color={today ? colors.white : colors.ink2} />} label="Available today" active={today} onPress={() => setToday((v) => !v)} />
+          <Chip icon={<Video size={14} color={video ? colors.white : colors.ink2} />} label="Video consult" active={video} onPress={() => setVideo((v) => !v)} />
+        </ChipRow>
       </View>
-      <View style={{ backgroundColor: colors.white, borderBottomWidth: 1, borderBottomColor: colors.line }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 10, gap: 8 }}>
-          <Chip label={sort === 'relevance' ? 'Sort: Relevance' : sort === 'fee' ? 'Sort: Lowest fee' : 'Sort: Experience'} onPress={() => setSort(sort === 'relevance' ? 'fee' : sort === 'fee' ? 'exp' : 'relevance')} />
-          <Chip label="Available today" active={today} onPress={() => setToday((v) => !v)} />
-          <Chip label="Video consult" active={video} onPress={() => setVideo((v) => !v)} />
-        </ScrollView>
-      </View>
-      <ScrollView contentContainerStyle={{ gap: 8, paddingVertical: 8 }}>
+      <ScrollView contentContainerStyle={{ gap: 12, padding: 16, paddingBottom: 28 }}>
         {list.length === 0 ? (
-          <View style={{ padding: 32, alignItems: 'center' }}>
-            <T w="bold" size={15}>No doctors match these filters</T>
-            <T size={13} color={colors.muted} style={{ marginTop: 6 }}>Try turning off “Available today”.</T>
-          </View>
+          <EmptyState icon={<Stethoscope size={30} color={colors.teal} />} title="No doctors match these filters" text="Try turning off “Available today”." />
         ) : null}
         {list.map((d) => (
-          <View key={d.id} style={{ backgroundColor: colors.white, padding: 16, gap: 14 }}>
+          <View key={d.id} style={{ backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 14, gap: 12, ...shadow.card }}>
             <Pressable onPress={() => navigation.navigate('DoctorProfile', { id: d.id, mode: video ? 'video' : 'clinic' })} style={{ flexDirection: 'row', gap: 14 }}>
               <View>
-                <Avatar source={d.photo} name={d.name} size={76} rounded="md" />
-                <View style={{ position: 'absolute', right: -4, bottom: -4, backgroundColor: colors.white, borderRadius: 12, padding: 1 }}>
+                <View style={{ borderRadius: 18, overflow: 'hidden', backgroundColor: colors.tealTint }}>
+                  <Avatar source={d.photo} name={d.name} size={80} rounded="md" />
+                </View>
+                <View style={{ position: 'absolute', right: -5, bottom: -5, backgroundColor: colors.white, borderRadius: 12, padding: 1.5 }}>
                   <BadgeCheck size={20} color={colors.white} fill={colors.teal} />
                 </View>
               </View>
               <View style={{ flex: 1, gap: 3 }}>
-                <T w="bold" size={16}>{d.name}</T>
-                <T size={13} color={colors.ink2}>{d.role} · {d.degree.split(' (')[0]}</T>
-                <T size={13} color={colors.ink2}>{d.exp} years experience</T>
-                <View style={{ marginTop: 3 }}>
+                <T w="extrabold" size={16} numberOfLines={1}>{d.name}</T>
+                <T w="semibold" size={13} color={colors.teal}>{d.role}</T>
+                <T size={12} color={colors.muted} numberOfLines={1}>{d.degree.split(' (')[0]} · {d.exp} yrs exp</T>
+                <View style={{ marginTop: 4 }}>
                   <Rating value={d.rating} reviews={d.reviews} />
                 </View>
               </View>
             </Pressable>
-            <View style={{ gap: 6 }}>
+            <View style={{ gap: 8, padding: 12, borderRadius: radius.md, backgroundColor: colors.surface2 }}>
               <IconLine icon={<MapPin size={15} color={colors.muted} />} text={`${d.clinic}, ${d.area} · ${d.distance}`} />
-              <IconLine icon={<Wallet size={15} color={colors.muted} />} text={`${rupees(video ? d.feeVideo : d.feeClinic)} ${video ? 'video' : 'clinic'} consultation fee`} />
-              <IconLine icon={<Clock size={15} color={colors.green} />} text={d.next} color={colors.green} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                {d.next ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
+                    <Clock size={15} color={colors.green} />
+                    <T w="semibold" size={12.5} color={colors.green} numberOfLines={1} style={{ flexShrink: 1 }}>{d.next}</T>
+                  </View>
+                ) : <View />}
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3 }}>
+                  <T w="extrabold" size={15}>{rupees(video ? d.feeVideo : d.feeClinic)}</T>
+                  <T size={11} color={colors.muted}>{video ? 'video' : 'clinic'} fee</T>
+                </View>
+              </View>
             </View>
             <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Button title="Video consult" variant="outline" size="md" style={{ flex: 1 }} onPress={() => navigation.navigate('DoctorProfile', { id: d.id, mode: 'video' })} />
-              <Button title="Book clinic visit" size="md" style={{ flex: 1 }} onPress={() => navigation.navigate('DoctorProfile', { id: d.id, mode: 'clinic' })} />
+              <Button title="Video consult" variant="soft" size="md" style={{ flex: 1, paddingHorizontal: 8 }} onPress={() => navigation.navigate('DoctorProfile', { id: d.id, mode: 'video' })} />
+              <Button title="Book clinic visit" size="md" style={{ flex: 1, paddingHorizontal: 8 }} onPress={() => navigation.navigate('DoctorProfile', { id: d.id, mode: 'clinic' })} />
             </View>
           </View>
         ))}

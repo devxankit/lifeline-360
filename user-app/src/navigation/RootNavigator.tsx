@@ -1,12 +1,13 @@
 import React from 'react';
 import { Pressable, View } from 'react-native';
-import { DefaultTheme, NavigationContainer } from '@react-navigation/native';
+import { DefaultTheme, NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { BottomTabBarProps, createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Activity, CalendarDays, CreditCard, House, User } from 'lucide-react-native';
 import T from '../components/T';
 import { colors } from '../theme';
+import { useStore } from '../store/AppStore';
 
 import { LoginScreen, OnboardingScreen, OtpScreen, ProfileSetupScreen, SplashScreen } from '../screens/auth';
 import { HomeScreen, NotificationsScreen, SearchScreen } from '../screens/home';
@@ -80,10 +81,25 @@ function MainTabs() {
 }
 
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: colors.bg, primary: colors.teal } };
+const userNavRef = createNavigationContainerRef<any>();
+const PUBLIC_USER_ROUTES = new Set(['Splash', 'Onboarding', 'Login', 'Otp']);
+
+function AuthWatcher() {
+  const { hydrated, user } = useStore();
+  React.useEffect(() => {
+    if (!hydrated || user || !userNavRef.isReady()) return;
+    const current = userNavRef.getCurrentRoute()?.name;
+    if (current && !PUBLIC_USER_ROUTES.has(current)) {
+      userNavRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+    }
+  }, [hydrated, user]);
+  return null;
+}
 
 export default function RootNavigator() {
   return (
-    <NavigationContainer theme={theme}>
+    <NavigationContainer ref={userNavRef} theme={theme}>
+      <AuthWatcher />
       <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }} initialRouteName="Splash">
         <Stack.Screen name="Splash" component={SplashScreen} options={{ animation: 'fade' }} />
         <Stack.Screen name="Onboarding" component={OnboardingScreen} options={{ animation: 'fade' }} />

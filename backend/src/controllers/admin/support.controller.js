@@ -11,7 +11,7 @@ export async function list(req, res) {
   const filter = {}
   if (TICKET_STATUSES.includes(req.query.status)) filter.status = req.query.status
   if (req.query.status === 'active') filter.status = { $in: ['open', 'waiting_customer'] }
-  if (['user', 'driver', 'partner'].includes(req.query.app)) filter.app = req.query.app
+  if (['user', 'driver', 'partner', 'bloodbank', 'lab'].includes(req.query.app)) filter.app = req.query.app
   if (q.search) {
     const rx = new RegExp(escapeRegex(q.search), 'i')
     filter.$or = [{ code: rx }, { subject: rx }, { 'booking.code': rx }]
@@ -25,7 +25,7 @@ export async function list(req, res) {
 }
 
 async function load(id) {
-  const t = await SupportTicket.findById(id).populate('user', 'name phone roles').populate('assignedTo', 'name')
+  const t = await SupportTicket.findById(id).populate('user', 'name phone role').populate('assignedTo', 'name')
   if (!t) throw new ApiError(404, 'Ticket not found')
   return t
 }

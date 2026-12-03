@@ -28,6 +28,7 @@ export const CatalogPage = () => (
       { key: 'medicines', label: 'Medicines' },
       { key: 'medicine-categories', label: 'Medicine categories' },
       { key: 'lab-tests', label: 'Lab tests & packages' },
+      { key: 'lab-categories', label: 'Lab test categories' },
       { key: 'lab-slots', label: 'Collection slots' },
       { key: 'nursing-services', label: 'Nursing services' },
       { key: 'ambulance-types', label: 'Ambulance types' },

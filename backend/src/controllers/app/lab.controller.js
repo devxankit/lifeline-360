@@ -3,10 +3,11 @@ import { bookingOut, cancelBooking, createBooking, priceTests, slotsFor } from '
 import { makeFileToken } from '../../utils/signedLink.js'
 import { ApiError } from '../../utils/ApiError.js'
 
-/** GET /api/v1/app/lab/slots?date=YYYY-MM-DD */
+/** GET /api/v1/app/lab/slots?date=YYYY-MM-DD&lab=<labId> — `lab` is the test's labId (empty = Lifeline's own tests). */
 export async function slots(req, res) {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date)) ? String(req.query.date) : new Date().toISOString().slice(0, 10)
-  res.json({ success: true, data: await slotsFor(date) })
+  const lab = /^[a-f\d]{24}$/i.test(String(req.query.lab || '')) ? String(req.query.lab) : null
+  res.json({ success: true, data: await slotsFor(date, lab) })
 }
 
 /** POST /api/v1/app/lab/price { items } — totals with the member discount. */

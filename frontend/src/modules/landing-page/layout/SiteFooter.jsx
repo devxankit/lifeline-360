@@ -20,7 +20,7 @@ export default function SiteFooter() {
 
       <Container width="wide" className="relative">
         <div className="grid gap-12 py-16 lg:grid-cols-12 lg:gap-8">
-          <div className="flex flex-col gap-6 lg:col-span-4">
+          <div className="flex flex-col gap-6 lg:col-span-3">
             <Logo tone="dark" />
             <p className="max-w-sm text-[0.9375rem] leading-relaxed">
               {siteConfig.description}
@@ -60,7 +60,7 @@ export default function SiteFooter() {
             <SocialIcons />
           </div>
 
-          <div className="grid grid-cols-2 gap-10 sm:grid-cols-3 lg:col-span-5">
+          <div className="grid grid-cols-2 gap-10 sm:grid-cols-4 lg:col-span-6">
             {footerColumns.map((column) => (
               <div key={column.title}>
                 <h2 className="mb-4 font-sans text-xs font-semibold tracking-[0.16em] text-white uppercase">

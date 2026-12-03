@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, TextInput, View } from 'react-native';
-import { Camera, FileText, Image as ImageIcon, Minus, Phone, Plus, Search, ShoppingCart, Trash2, Upload } from 'lucide-react-native';
+import { Camera, FileText, Image as ImageIcon, MapPinOff, Minus, Phone, Plus, Search, ShoppingCart, Trash2, Upload } from 'lucide-react-native';
 import T from '../components/T';
 import { AppBar, Avatar, BottomBar, Button, EmptyState, IconButton, InfoRow, Section, StatusBadge, Timeline } from '../components/ui';
 import { AddressSummary } from '../components/pickers';
@@ -10,11 +10,66 @@ import { medCategories, medicines, medTint } from '../data/catalog';
 import { useStore } from '../store/AppStore';
 import { rupees } from '../utils/format';
 import { RadioDot } from '../components/ui';
-import { MEDICINE_STEP, clearPrescription, currentPrescription, medicineApi, pickPrescriptionPhoto, type MedicineOrder } from '../api/medicine';
-import { currentLocation } from '../api/ambulance';
+import { MEDICINE_STEP, clearPrescription, currentPrescription, medicineApi, pickPrescriptionPhoto, type Availability, type MedicineOrder } from '../api/medicine';
+import { getUserSocket } from '../api/ambulance';
 import { payForBooking } from '../api/payments';
 import { ApiError } from '../api/client';
 import { useCatalogVersion } from '../api/catalog';
+
+/* ---------------------------------------------------------- Availability */
+
+const AVAILABILITY_TTL = 60_000;
+const availabilityCache = new Map<string, { at: number; data: Availability }>();
+
+/**
+ * What partner pharmacies can deliver to the selected address right now.
+ * `known` is false until it loads (or with no address / offline): then nothing
+ * is marked unavailable, and the server still checks when the order is placed.
+ */
+function useAvailability() {
+  const { addresses, addressId } = useStore();
+  const addr = addresses.find((a) => a.id === addressId);
+  const key = addr ? JSON.stringify([addr.location?.lat, addr.location?.lng, addr.city.trim().toLowerCase(), addr.pincode]) : '';
+  const [data, setData] = useState<Availability | null>(() => (key ? availabilityCache.get(key)?.data ?? null : null));
+  useEffect(() => {
+    if (!addr) {
+      setData(null);
+      return undefined;
+    }
+    const hit = availabilityCache.get(key);
+    setData(hit?.data ?? null);
+    if (hit && Date.now() - hit.at < AVAILABILITY_TTL) return undefined;
+    let live = true;
+    medicineApi
+      .availability({ city: addr.city, pincode: addr.pincode, location: addr.location })
+      .then((d) => {
+        availabilityCache.set(key, { at: Date.now(), data: d });
+        if (live) setData(d);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const available = useMemo(() => new Set(data?.available ?? []), [data]);
+  return {
+    known: Boolean(data),
+    /** No pharmacy reaches the address at all (closed / out of range). */
+    noStore: Boolean(data && data.stores === 0),
+    message: data?.message ?? '',
+    isAvailable: (id: string) => !data || available.has(id),
+  };
+}
+
+/** Shown instead of "Add" for a medicine no nearby pharmacy stocks. */
+function NotNearby({ small }: { small?: boolean }) {
+  return (
+    <View style={{ paddingHorizontal: small ? 0 : 4, maxWidth: small ? 84 : undefined }}>
+      <T w="bold" size={small ? 10.5 : 12} color={colors.muted} lh={small ? 13 : 16} center={small}>Not available near you</T>
+    </View>
+  );
+}
 
 function useCart() {
   const { medCart } = useStore();
@@ -71,10 +126,16 @@ export function MedicineStoreScreen({ navigation }: any) {
   const [cat, setCat] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const { count, total } = useCart();
+  const { medCart } = useStore();
+  const near = useAvailability();
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return medicines.filter((m) => (!cat || m.category === cat) && (!s || m.name.toLowerCase().includes(s)));
-  }, [cat, q, catalogVersion]);
+    // What nearby pharmacies can deliver comes first.
+    return medicines
+      .filter((m) => (!cat || m.category === cat) && (!s || m.name.toLowerCase().includes(s)))
+      .sort((a, b) => Number(near.isAvailable(b.id)) - Number(near.isAvailable(a.id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cat, q, catalogVersion, near.known, near.message]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -104,9 +165,17 @@ export function MedicineStoreScreen({ navigation }: any) {
             ))}
           </ScrollView>
         </View>
+        {near.noStore ? (
+          <View style={{ margin: 16, marginBottom: 0, padding: 12, borderRadius: radius.md, backgroundColor: colors.amberSoft, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+            <MapPinOff size={18} color={colors.amberText} />
+            <T size={12.5} w="semibold" color={colors.amberText} style={{ flex: 1 }} lh={17}>{near.message} You can change the delivery address in the cart.</T>
+          </View>
+        ) : null}
         <View style={{ padding: 16, flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-          {list.map((m) => (
-            <Pressable key={m.id} onPress={() => navigation.navigate('ProductDetail', { id: m.id })} style={{ width: '48.5%', backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 12, gap: 8 }}>
+          {list.map((m) => {
+            const here = near.isAvailable(m.id);
+            return (
+            <Pressable key={m.id} onPress={() => navigation.navigate('ProductDetail', { id: m.id })} style={{ width: '48.5%', backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 12, gap: 8, opacity: here ? 1 : 0.6 }}>
               <View style={{ alignItems: 'center' }}>
                 <ProductThumb tint={medTint(m.category)} size={84} />
               </View>
@@ -118,10 +187,11 @@ export function MedicineStoreScreen({ navigation }: any) {
                   <T w="extrabold" size={15}>{rupees(m.price)}</T>
                   {m.mrp > m.price ? <T size={11} color={colors.muted} style={{ textDecorationLine: 'line-through' }}>{rupees(m.mrp)}</T> : null}
                 </View>
-                <Stepper id={m.id} />
+                {here || medCart[m.id] ? <Stepper id={m.id} /> : <NotNearby small />}
               </View>
             </Pressable>
-          ))}
+            );
+          })}
           {list.length === 0 ? <T size={13} color={colors.muted}>No products found.</T> : null}
         </View>
       </ScrollView>
@@ -152,6 +222,9 @@ export function ProductDetailScreen({ navigation, route }: any) {
   const catalogVersion = useCatalogVersion();
   const m = medicines.find((x) => x.id === route.params.id)!;
   const { count } = useCart();
+  const { medCart } = useStore();
+  const near = useAvailability();
+  const here = near.isAvailable(m.id);
   const off = Math.round(((m.mrp - m.price) / m.mrp) * 100);
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -174,6 +247,14 @@ export function ProductDetailScreen({ navigation, route }: any) {
             ) : null}
           </View>
           <T size={11} color={colors.muted}>Inclusive of all taxes</T>
+          {!here ? (
+            <View style={{ padding: 12, borderRadius: radius.md, backgroundColor: colors.amberSoft, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+              <MapPinOff size={18} color={colors.amberText} />
+              <T w="semibold" size={12} color={colors.amberText} style={{ flex: 1 }} lh={17}>
+                {near.noStore ? near.message : 'No partner pharmacy near your delivery address has this in stock right now.'}
+              </T>
+            </View>
+          ) : null}
           {m.rx ? (
             <View style={{ padding: 12, borderRadius: radius.md, backgroundColor: '#ECE9FB', flexDirection: 'row', gap: 10, alignItems: 'center' }}>
               <FileText size={18} color="#5B4BB7" />
@@ -189,8 +270,8 @@ export function ProductDetailScreen({ navigation, route }: any) {
         </Section>
       </ScrollView>
       <BottomBar>
-        <Stepper id={m.id} />
-        <Button title={count ? 'Go to cart' : 'Add to cart'} style={{ flex: 1 }} onPress={() => navigation.navigate('Cart')} />
+        {here || medCart[m.id] ? <Stepper id={m.id} /> : <NotNearby />}
+        <Button title={count ? 'Go to cart' : 'Add to cart'} disabled={!count && !here} style={{ flex: 1 }} onPress={() => navigation.navigate('Cart')} />
       </BottomBar>
     </View>
   );
@@ -207,8 +288,13 @@ export function CartScreen({ navigation }: any) {
   // Shown as an estimate; the server sets the final delivery fee (Admin → Settings → Medicine).
   const delivery = total >= 499 || total === 0 ? 0 : 30;
   const addr = addresses.find((a) => a.id === addressId);
+  const near = useAvailability();
+  const missing = items.filter((x) => !near.isAvailable(x.m.id));
+  // Nothing in the cart can reach this address (or no pharmacy reaches it at all): don't let the order fail after it's placed.
+  const blocked = near.known && (near.noStore || (items.length > 0 && missing.length === items.length));
+  const blockedText = near.noStore ? near.message : 'No pharmacy near this address has these medicines in stock right now. Remove them or change the delivery address.';
 
-  if (!count)
+  if (!count && !rxUploaded)
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <AppBar title="Cart" />
@@ -223,17 +309,20 @@ export function CartScreen({ navigation }: any) {
     }
     setPlacing(true);
     try {
-      const location = await currentLocation();
+      // The chosen address's own point (the server geocodes the address when there is none) — not the phone's GPS,
+      // which is wrong when ordering for another address.
+      const location = addr.location ?? null;
+      const rxId = currentPrescription()?.fileId;
       const o = await medicineApi.create({
         items: items.map((x) => ({ medicine: x.m.id, qty: x.qty })),
         address: { label: addr.label, line: addr.line, area: addr.area, city: addr.city, pincode: addr.pincode, location: location ?? undefined },
         paymentMethod: pay,
-        prescriptionFileId: needsRx ? currentPrescription()?.fileId : undefined,
+        prescriptionFileId: rxId || undefined,
       });
       addBooking({
         id: o.id,
         service: 'medicine',
-        title: `Medicine order · ${count} item${count > 1 ? 's' : ''}`,
+        title: count ? `Medicine order · ${count} item${count > 1 ? 's' : ''}` : 'Prescription medicine order',
         subtitle: o.code,
         when: 'Finding the nearest pharmacy',
         status: 'Confirmed',
@@ -255,40 +344,51 @@ export function CartScreen({ navigation }: any) {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <AppBar title="Cart" subtitle={`${count} item${count > 1 ? 's' : ''}`} />
+      <AppBar title="Cart" subtitle={count ? `${count} item${count > 1 ? 's' : ''}` : 'Prescription order'} />
       <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 16 }}>
-        <Section padded>
-          {items.map(({ m, qty }, i) => (
-            <View key={m.id} style={{ flexDirection: 'row', gap: 12, paddingVertical: 12, borderBottomWidth: i === items.length - 1 ? 0 : 1, borderBottomColor: '#EEF0EF' }}>
-              <ProductThumb tint={medTint(m.category)} size={56} />
-              <View style={{ flex: 1, gap: 2 }}>
-                <T w="bold" size={14}>{m.name}</T>
-                <T size={12} color={colors.muted}>{m.pack}</T>
-                {m.rx ? <T w="bold" size={11} color="#5B4BB7">Prescription needed</T> : null}
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 }}>
-                  <T w="extrabold" size={14}>{rupees(m.price * qty)}</T>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <IconButton label="Remove" onPress={() => setCartQty(m.id, 0)} style={{ width: 34, height: 34 }}>
-                      <Trash2 size={17} color={colors.muted} />
-                    </IconButton>
-                    <Stepper id={m.id} />
+        {items.length ? (
+          <Section padded>
+            {items.map(({ m, qty }, i) => (
+              <View key={m.id} style={{ flexDirection: 'row', gap: 12, paddingVertical: 12, borderBottomWidth: i === items.length - 1 ? 0 : 1, borderBottomColor: '#EEF0EF' }}>
+                <ProductThumb tint={medTint(m.category)} size={56} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <T w="bold" size={14}>{m.name}</T>
+                  <T size={12} color={colors.muted}>{m.pack}</T>
+                  {m.rx ? <T w="bold" size={11} color="#5B4BB7">Prescription needed</T> : null}
+                  {!near.isAvailable(m.id) ? <T w="bold" size={11} color={colors.redText}>Not available near this address</T> : null}
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 }}>
+                    <T w="extrabold" size={14}>{rupees(m.price * qty)}</T>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <IconButton label="Remove" onPress={() => setCartQty(m.id, 0)} style={{ width: 34, height: 34 }}>
+                        <Trash2 size={17} color={colors.muted} />
+                      </IconButton>
+                      <Stepper id={m.id} />
+                    </View>
                   </View>
                 </View>
               </View>
-            </View>
-          ))}
-        </Section>
-        {needsRx ? (
+            ))}
+          </Section>
+        ) : null}
+        {needsRx || rxUploaded ? (
           <Section title="Prescription">
             <Pressable onPress={() => navigation.navigate('UploadPrescription')} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: radius.lg, borderWidth: 1, borderStyle: rxUploaded ? 'solid' : 'dashed', borderColor: rxUploaded ? colors.green : '#B9AEF0', backgroundColor: rxUploaded ? colors.greenSoft : '#F6F4FE' }}>
               <FileText size={22} color={rxUploaded ? colors.green : '#5B4BB7'} />
               <View style={{ flex: 1 }}>
                 <T w="bold" size={14}>{rxUploaded ? 'Prescription attached' : 'Upload prescription'}</T>
-                <T size={12} color={colors.muted}>{rxUploaded ? 'The pharmacist will verify it before packing' : 'Needed for medicines marked Rx'}</T>
+                <T size={12} color={colors.muted}>{rxUploaded ? (count ? 'The pharmacist will verify it before packing' : 'The pharmacist will add medicines and send a quote') : 'Needed for medicines marked Rx'}</T>
               </View>
               <T w="bold" size={13} color={colors.teal}>{rxUploaded ? 'Change' : 'Upload'}</T>
             </Pressable>
           </Section>
+        ) : null}
+        {near.known && missing.length && !blocked ? (
+          <View style={{ marginHorizontal: 16, padding: 12, borderRadius: radius.md, backgroundColor: colors.amberSoft, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+            <MapPinOff size={18} color={colors.amberText} />
+            <T size={12.5} w="semibold" color={colors.amberText} style={{ flex: 1 }} lh={17}>
+              {missing.map((x) => x.m.name).join(', ')} {missing.length > 1 ? 'aren’t' : 'isn’t'} available near this address. The pharmacy will mark {missing.length > 1 ? 'them' : 'it'} unavailable, or you can remove {missing.length > 1 ? 'them' : 'it'}.
+            </T>
+          </View>
         ) : null}
         <Section title="Deliver to">
           <AddressSummary />
@@ -314,12 +414,18 @@ export function CartScreen({ navigation }: any) {
           <T size={12} color={colors.muted} style={{ marginTop: 6 }}>The pharmacy may adjust prices or suggest substitutes. You approve any change before it’s packed.</T>
         </Section>
       </ScrollView>
+      {blocked ? (
+        <View style={{ paddingHorizontal: 16, paddingVertical: 10, backgroundColor: colors.redSoft, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+          <MapPinOff size={18} color={colors.redText} />
+          <T size={12.5} w="semibold" color={colors.redText} style={{ flex: 1 }} lh={17}>{blockedText}</T>
+        </View>
+      ) : null}
       <BottomBar>
         <View>
           <T size={12} color={colors.muted}>To pay</T>
           <T w="extrabold" size={18}>{rupees(total + delivery)}</T>
         </View>
-        <Button title={needsRx && !rxUploaded ? 'Upload prescription' : placing ? 'Placing order…' : 'Place order'} disabled={placing} style={{ flex: 1 }} onPress={needsRx && !rxUploaded ? () => navigation.navigate('UploadPrescription') : checkout} />
+        <Button title={needsRx && !rxUploaded ? 'Upload prescription' : placing ? 'Placing order…' : 'Place order'} disabled={placing || blocked} style={{ flex: 1 }} onPress={needsRx && !rxUploaded ? () => navigation.navigate('UploadPrescription') : checkout} />
       </BottomBar>
     </View>
   );
@@ -328,7 +434,7 @@ export function CartScreen({ navigation }: any) {
 /* --------------------------------------------------- Upload prescription */
 
 export function UploadPrescriptionScreen({ navigation }: any) {
-  const { setRxUploaded } = useStore();
+  const { medCart, setRxUploaded } = useStore();
   const [file, setFile] = useState<string | null>(currentPrescription()?.name ?? null);
   const [busy, setBusy] = useState(false);
   const pick = async (src: 'camera' | 'gallery') => {
@@ -374,7 +480,16 @@ export function UploadPrescriptionScreen({ navigation }: any) {
         </Section>
       </ScrollView>
       <BottomBar>
-        <Button title="Use this prescription" style={{ flex: 1 }} disabled={!file} onPress={() => { setRxUploaded(true); navigation.goBack(); }} />
+        <Button
+          title="Use this prescription"
+          style={{ flex: 1 }}
+          disabled={!file}
+          onPress={() => {
+            setRxUploaded(true);
+            if (Object.keys(medCart).length === 0) navigation.replace('Cart');
+            else navigation.goBack();
+          }}
+        />
       </BottomBar>
     </View>
   );
@@ -410,27 +525,52 @@ function LiveOrderTracking({ navigation, route }: any) {
   const [o, setO] = useState<MedicineOrder | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const lastStatus = useRef<string | null>(null);
+  const terminalRef = useRef(false);
 
   const apply = useCallback(
     (next: MedicineOrder) => {
-      setO((prev) => {
-        if (prev && prev.status !== next.status && ['quote_sent', 'ready', 'delivered', 'no_vendor'].includes(next.status)) {
-          notify({ title: MEDICINE_STEP[next.status].title, text: `Order ${next.code}`, service: 'medicine' });
-        }
-        return next;
-      });
+      if (lastStatus.current && lastStatus.current !== next.status && ['quote_sent', 'ready', 'delivered', 'no_vendor'].includes(next.status)) {
+        notify({ title: MEDICINE_STEP[next.status].title, text: `Order ${next.code}`, service: 'medicine' });
+      }
+      lastStatus.current = next.status;
+      terminalRef.current = ['delivered', 'cancelled', 'no_vendor'].includes(next.status);
+      setO(next);
       updateBooking(next.id, { status: MEDICINE_STEP[next.status].badge, amount: next.totals.total, subtitle: next.vendor?.name ? `${next.code} · ${next.vendor.name}` : next.code, when: MEDICINE_STEP[next.status].title });
     },
     [notify, updateBooking],
   );
-  const load = useCallback(() => medicineApi.get(id).then(apply).then(() => setError('')).catch((e) => setError(e.message)), [id, apply]);
+  const load = useCallback(
+    () =>
+      medicineApi
+        .get(id)
+        .then(apply)
+        .then(() => setError(''))
+        .catch((e) => {
+          if (e instanceof ApiError && (e.status === 401 || e.status === 404)) terminalRef.current = true;
+          setError(e.message);
+        }),
+    [id, apply],
+  );
 
-  // Status every 5 s while the order is open (push notifications come later).
+  // Live socket updates + 5 s polling fallback while the order is open.
   useEffect(() => {
+    terminalRef.current = false;
+    lastStatus.current = null;
     load();
-    const t = setInterval(load, 5000);
-    return () => clearInterval(t);
-  }, [load]);
+    const sock = getUserSocket();
+    const onOrderUpdate = (next: MedicineOrder) => {
+      if (next?.id === id) apply(next);
+    };
+    sock.on('order:update', onOrderUpdate);
+    const t = setInterval(() => {
+      if (!terminalRef.current) load();
+    }, 5000);
+    return () => {
+      sock.off('order:update', onOrderUpdate);
+      clearInterval(t);
+    };
+  }, [id, load, apply]);
 
   const act = async (fn: () => Promise<MedicineOrder | boolean>) => {
     setBusy(true);
@@ -467,7 +607,7 @@ function LiveOrderTracking({ navigation, route }: any) {
             <View style={{ flex: 1 }}>
               <T w="extrabold" size={20}>{step.title}</T>
               <T size={13} color={colors.ink2} style={{ marginTop: 4 }}>
-                {o.status === 'no_vendor' ? 'No nearby pharmacy has these medicines right now.' : o.status === 'cancelled' ? o.cancelReason || 'This order was cancelled.' : o.vendor?.name ? `${o.vendor.name}${o.vendor.area ? `, ${o.vendor.area}` : ''}` : 'Matching you with the nearest pharmacy'}
+                {o.status === 'no_vendor' ? o.noVendorMessage || 'No nearby pharmacy has these medicines right now.' : o.status === 'cancelled' ? o.cancelReason || 'This order was cancelled.' : o.vendor?.name ? `${o.vendor.name}${o.vendor.area ? `, ${o.vendor.area}` : ''}` : 'Matching you with the nearest pharmacy'}
               </T>
             </View>
             <StatusBadge status={step.badge} />

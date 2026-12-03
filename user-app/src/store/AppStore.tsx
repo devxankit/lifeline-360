@@ -1,13 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authApi, localPhone, type ApiUser } from '../api/auth';
+import { disconnectUserSocket } from '../api/ambulance';
 import { loadSession, setSessionExpiredHandler } from '../api/client';
 import { ServiceKey } from '../theme';
 
 /* ------------------------------------------------------------------ Types */
 
 export type User = { phone: string; name: string; gender: string; dob: string; bloodGroup: string; email: string };
-export type Address = { id: string; label: string; line: string; area: string; city: string; pincode: string };
+export type Address = { id: string; label: string; line: string; area: string; city: string; pincode: string; location?: { lat: number; lng: number } };
 export type Member = { id: string; name: string; relation: string; age: string; gender: string };
 export type Contact = { id: string; name: string; relation: string; phone: string };
 
@@ -131,6 +132,7 @@ type Store = State & {
   clearLabCart: () => void;
   addBooking: (b: Booking) => void;
   updateBooking: (id: string, patch: Partial<Booking> | ((b: Booking) => Partial<Booking>)) => void;
+  upsertBookings: (items: Booking[]) => void;
   notify: (n: Omit<Notice, 'id' | 'at' | 'read'>) => void;
   markNoticesRead: () => void;
   /** The server inbox replaces the phone's list (Phase 10). */
@@ -171,7 +173,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const set = useCallback((fn: (s: State) => Partial<State>) => setState((s) => ({ ...s, ...fn(s) })), []);
 
   // Session revoked on the server (blocked, signed out everywhere): drop the local sign-in.
-  useEffect(() => setSessionExpiredHandler(() => setState((s) => ({ ...s, user: null }))), []);
+  useEffect(
+    () =>
+      setSessionExpiredHandler(() => {
+        disconnectUserSocket();
+        setState((s) => ({ ...s, user: null }));
+      }),
+    [],
+  );
 
   const notify = useCallback(
     (n: Omit<Notice, 'id' | 'at' | 'read'>) =>
@@ -195,6 +204,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         })),
       saveProfile: (u: Partial<User>) => set((s) => ({ user: { ...(s.user as User), ...u } })),
       logout: () => {
+        disconnectUserSocket();
         authApi.logout();
         set(() => ({ user: null, medCart: {}, labCart: [], rxUploaded: false }));
       },
@@ -223,6 +233,15 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       addBooking: (b: Booking) => set((s) => ({ bookings: [b, ...s.bookings] })),
       updateBooking: (id: string, patch: Partial<Booking> | ((b: Booking) => Partial<Booking>)) =>
         set((s) => ({ bookings: s.bookings.map((b) => (b.id === id ? { ...b, ...(typeof patch === 'function' ? patch(b) : patch) } : b)) })),
+      upsertBookings: (items: Booking[]) =>
+        set((s) => {
+          const map = new Map(s.bookings.map((b) => [b.id, b]));
+          for (const item of items) {
+            const prev = map.get(item.id);
+            map.set(item.id, prev ? { ...prev, ...item, meta: { ...prev.meta, ...item.meta } } : item);
+          }
+          return { bookings: Array.from(map.values()) };
+        }),
       notify,
       setNotices: (n: Notice[]) => set(() => ({ notices: n.slice(0, 60) })),
       markNoticesRead: () => set((s) => ({ notices: s.notices.map((n) => ({ ...n, read: true })) })),

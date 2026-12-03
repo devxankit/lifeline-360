@@ -105,7 +105,10 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
     return await send(method, path, body, current.accessToken);
   } catch (err) {
     if (!(err instanceof ApiError) || err.status !== 401 || err.code !== 'TOKEN_EXPIRED') {
-      if (err instanceof ApiError && err.status === 403 && err.code === 'ACCOUNT_BLOCKED') {
+      if (
+        err instanceof ApiError &&
+        ((err.status === 401 && err.code !== 'NO_SESSION') || (err.status === 403 && err.code === 'ACCOUNT_BLOCKED'))
+      ) {
         await saveSession(null);
         onExpired();
       }

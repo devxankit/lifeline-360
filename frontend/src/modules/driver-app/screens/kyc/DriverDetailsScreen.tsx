@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { View, ScrollView } from '@/modules/app-kit/rn';
 import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
-import { useNavigation } from '@/modules/app-kit/navigation';
+import { useNavigation, useRoute } from '@/modules/app-kit/navigation';
 import { AppBar, Button, Field } from '../../components/ui';
+import RegistrationNote from '../../components/RegistrationNote';
 import T from '../../components/T';
 import { colors } from '../../theme';
 import { useDriverStore } from '../../store/DriverStore';
@@ -12,7 +13,13 @@ import { ApiError } from '../../api/client';
 export default function DriverDetailsScreen() {
   const { bottom: safeBottom } = useSafeAreaInsets();
   const nav = useNavigation<any>();
-  const { profile, kyc, applyKyc } = useDriverStore();
+  const route = useRoute<any>();
+  const { profile, kyc, applyKyc, logout } = useDriverStore();
+  // Step 1 is opened with reset() after sign-in, so there is no screen to go back to: Back signs out and returns to login.
+  const signOut = () => {
+    logout();
+    nav.reset({ index: 0, routes: [{ name: 'PhoneLogin' }] });
+  };
   const p = kyc?.partner;
 
   const [name, setName] = useState(p?.displayName || profile.name || '');
@@ -49,8 +56,9 @@ export default function DriverDetailsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.white }}>
-      <AppBar title="Personal Details (Step 1/3)" />
+      <AppBar title="Personal Details (Step 1/3)" onBack={nav.canGoBack() ? undefined : signOut} />
       <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: safeBottom + 24 }} keyboardShouldPersistTaps="handled">
+        {!p || p.status === 'draft' ? <RegistrationNote step={1} resumed={route.params?.resumed} /> : null}
         <T w="extrabold" size={20} style={{ marginBottom: 4 }}>
           Driver Information
         </T>

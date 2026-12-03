@@ -13,6 +13,8 @@ import { bloodGroups } from '../data/catalog';
 import { Address, Contact, Member, dobToApi, useStore } from '../store/AppStore';
 import { authApi } from '../api/auth';
 import { ApiError } from '../api/client';
+import { AddressLocator } from '../components/AddressLocator';
+import { mapsApi } from '../api/maps';
 
 /* ------------------------------------------------------------- Profile tab */
 
@@ -161,7 +163,10 @@ export function AddressFormScreen({ navigation, route }: any) {
   const existing = addresses.find((a) => a.id === route.params?.id);
   const [a, setA] = useState<Address>(existing ?? { id: String(Date.now()), label: 'Home', line: '', area: '', city: 'Bengaluru', pincode: '' });
   const set = (k: keyof Address) => (v: string) => setA((x) => ({ ...x, [k]: v }));
-  const ok = a.line.trim() && a.area.trim() && a.city.trim() && /^\d{6}$/.test(a.pincode);
+  const lineShort = a.line.trim().length > 0 && a.line.trim().length < 5;
+  const cityShort = a.city.trim().length > 0 && a.city.trim().length < 2;
+  const ok = a.line.trim().length >= 5 && a.area.trim().length >= 1 && a.city.trim().length >= 2 && /^\d{6}$/.test(a.pincode);
+  const [saving, setSaving] = useState(false);
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <AppBar title={existing ? 'Edit address' : 'Add address'} />
@@ -169,15 +174,38 @@ export function AddressFormScreen({ navigation, route }: any) {
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {['Home', 'Work', 'Parents', 'Other'].map((l) => <Chip key={l} label={l} active={a.label === l} onPress={() => set('label')(l)} />)}
         </View>
-        <Field label="House / flat, street" value={a.line} onChangeText={set('line')} placeholder="12th Main, HAL 2nd Stage" />
+        <AddressLocator
+          location={a.location}
+          onPlace={(p) => setA((x) => ({ ...x, line: p.line || x.line, area: p.area || x.area, city: p.city || x.city, pincode: p.pincode || x.pincode, location: p.location }))}
+          onMove={(location) => setA((x) => ({ ...x, location }))}
+        />
+        <Field label="House / flat, street" value={a.line} onChangeText={set('line')} placeholder="12th Main, HAL 2nd Stage" hint={lineShort ? 'Enter at least 5 characters' : undefined} />
         <Field label="Area / locality" value={a.area} onChangeText={set('area')} placeholder="Indiranagar" />
         <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Field label="City" value={a.city} onChangeText={set('city')} style={{ flex: 1 }} />
+          <Field label="City" value={a.city} onChangeText={set('city')} style={{ flex: 1 }} hint={cityShort ? 'Enter full city name' : undefined} />
           <Field label="Pincode" value={a.pincode} onChangeText={(t) => set('pincode')(t.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" style={{ flex: 1 }} />
         </View>
       </ScrollView>
       <BottomBar>
-        <Button title="Save address" style={{ flex: 1 }} disabled={!ok} onPress={() => { saveAddress(a); selectAddress(a.id); navigation.goBack(); }} />
+        <Button
+          title="Save address"
+          style={{ flex: 1 }}
+          disabled={!ok}
+          loading={saving}
+          onPress={async () => {
+            const clean = { ...a, line: a.line.trim(), area: a.area.trim(), city: a.city.trim(), pincode: a.pincode.trim() };
+            // Typed by hand without a pin: place it from the text (best effort; bookings geocode again if this fails).
+            if (!clean.location) {
+              setSaving(true);
+              const p = await mapsApi.geocode(`${clean.line}, ${clean.area}, ${clean.city} ${clean.pincode}`).catch(() => null);
+              setSaving(false);
+              if (p) clean.location = p.location;
+            }
+            saveAddress(clean);
+            selectAddress(clean.id);
+            navigation.goBack();
+          }}
+        />
       </BottomBar>
     </KeyboardAvoidingView>
   );

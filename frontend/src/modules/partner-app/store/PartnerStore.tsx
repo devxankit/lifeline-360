@@ -2,9 +2,9 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { Alert } from '@/modules/app-kit/rn';
 import AsyncStorage from '@/modules/app-kit/native/async-storage';
 import { loadSession, setSessionExpiredHandler } from '../api/client';
-import { errorText, isoToDmy, type PartnerState as ServerKyc } from '../api/partner';
-import { mergeCategories, vendorApi, type ItemEdit } from '../api/vendor';
-import { caretakerApi } from '../api/caretaker';
+import { connectPartnerLive, disconnectPartnerLive, errorText, isoToDmy, type PartnerState as ServerKyc } from '../api/partner';
+import { mergeCategories, orderFromServer, vendorApi, type ItemEdit, type ServerOrder } from '../api/vendor';
+import { bookingFromServer, caretakerApi, type ServerBooking } from '../api/caretaker';
 import { meApi } from '../api/me';
 import {
   CARE_SERVICES,
@@ -176,7 +176,7 @@ export type Action =
   | { type: 'SET_NOTES'; id: string; notes: string }
   | { type: 'COMPLETE_BOOKING'; id: string; now: number; otp?: string; cashCollected?: boolean }
   /** Caretaker data from the server (Phase 8). */
-  | { type: 'CARETAKER_SYNC'; bookings?: Booking[]; available?: boolean; schedule?: Partial<WeeklySchedule>; leaveDates?: string[]; services?: string[] }
+  | { type: 'CARETAKER_SYNC'; bookings?: Booking[]; available?: boolean; schedule?: Partial<WeeklySchedule>; leaveDates?: string[]; services?: string[]; catalog?: { id: string; name: string; unit: string; rate: number }[] }
   | { type: 'CARETAKER_BOOKING'; booking: Booking }
   /** The server inbox (Phase 10) replaces the phone's list. */
   | { type: 'NOTIFICATIONS_SYNC'; items: AppNotification[] }
@@ -374,6 +374,16 @@ export function reducer(s: PartnerState, a: Action): PartnerState {
       if (a.available != null) next = { ...next, isAvailable: a.available };
       if (a.schedule) next = { ...next, schedule: { ...next.schedule, ...a.schedule } };
       if (a.leaveDates) next = { ...next, leaveDates: a.leaveDates };
+      // The admin catalogue decides which services exist; keep the caretaker's own rate and switch.
+      if (a.catalog && a.catalog.length) {
+        next = {
+          ...next,
+          services: a.catalog.map((c) => {
+            const mine = next.services.find((x) => x.id === c.id);
+            return { id: c.id, name: c.name, unit: c.unit || mine?.unit || '', rate: mine?.rate ?? c.rate, enabled: mine?.enabled ?? false };
+          }),
+        };
+      }
       if (a.services && a.services.length) next = { ...next, services: next.services.map((x) => ({ ...x, enabled: a.services!.includes(x.id) })) };
       return next;
     }
@@ -723,7 +733,7 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
     if (!hydrated || !isCaretaker) return;
     caretakerApi
       .state()
-      .then((st) => localDispatch({ type: 'CARETAKER_SYNC', available: st.available, schedule: st.schedule, leaveDates: st.leaveDates, services: st.services }))
+      .then((st) => localDispatch({ type: 'CARETAKER_SYNC', available: st.available, schedule: st.schedule, leaveDates: st.leaveDates, services: st.services, catalog: st.catalog }))
       .catch(() => undefined);
     if (!caretakerLive) return;
     syncBookings();
@@ -747,7 +757,7 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
 
   const syncOrders = useCallback(() => vendorApi.orders().then((orders) => localDispatch({ type: 'VENDOR_SYNC', orders })).catch(() => undefined), []);
 
-  // Pharmacy: catalogue + store status once, orders every 8 s (push notifications come later).
+  // Pharmacy: catalogue + store status once, orders every 8 s (fallback alongside Socket.IO).
   useEffect(() => {
     if (!hydrated || !isVendor) return;
     vendorApi.catalogue().then((c) => localDispatch({ type: 'VENDOR_SYNC', catalogue: c.items, categories: c.categories })).catch(() => undefined);
@@ -757,6 +767,30 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
     const id = setInterval(syncOrders, 8000);
     return () => clearInterval(id);
   }, [hydrated, isVendor, vendorLive, syncOrders]);
+
+  // Live Socket.IO for instant vendor orders, caretaker booking offers, and notifications.
+  useEffect(() => {
+    if (!hydrated || (!vendorLive && !caretakerLive)) return;
+    connectPartnerLive({
+      connect: () => {
+        if (vendorLive) syncOrders();
+        if (caretakerLive) syncBookings();
+      },
+      'vendor:order:new': (o: ServerOrder) => localDispatch({ type: 'VENDOR_ORDER', order: orderFromServer(o) }),
+      'vendor:order': (o: ServerOrder) => localDispatch({ type: 'VENDOR_ORDER', order: orderFromServer(o) }),
+      'vendor:order:gone': () => syncOrders(),
+      'caretaker:booking:new': (b: ServerBooking) => localDispatch({ type: 'CARETAKER_BOOKING', booking: bookingFromServer(b) }),
+      'caretaker:booking': () => syncBookings(),
+      'caretaker:booking:gone': () => syncBookings(),
+      notification: () => {
+        if (vendorLive) syncOrders();
+        if (caretakerLive) syncBookings();
+      },
+    });
+    return () => {
+      disconnectPartnerLive();
+    };
+  }, [hydrated, vendorLive, caretakerLive, syncOrders, syncBookings]);
 
   /** Caretaker actions go to the server; COMPLETE_BOOKING and CHECK_IN rethrow so the screen can show the error. */
   const caretakerAction = useCallback(
@@ -817,7 +851,7 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
         syncBookings();
         caretakerApi
           .state()
-          .then((st) => localDispatch({ type: 'CARETAKER_SYNC', available: st.available, schedule: st.schedule, leaveDates: st.leaveDates, services: st.services }))
+          .then((st) => localDispatch({ type: 'CARETAKER_SYNC', available: st.available, schedule: st.schedule, leaveDates: st.leaveDates, services: st.services, catalog: st.catalog }))
           .catch(() => undefined);
       }
     },
@@ -832,6 +866,7 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
     async (a: Action): Promise<void> => {
       const s = stateRef.current;
       const vendor = s.session.isLoggedIn && s.session.role === 'vendor';
+      if (a.type === 'LOGOUT') disconnectPartnerLive();
       if (a.type === 'READ_NOTIFICATIONS' && s.session.isLoggedIn) meApi.markRead().catch(() => undefined);
       if (s.session.isLoggedIn && s.session.role === 'caretaker') return caretakerAction(a);
       if (!vendor) return localDispatch(a);
@@ -898,7 +933,7 @@ export function PartnerStoreProvider({ children }: { children: React.ReactNode }
             localDispatch(a);
         }
       } catch (e) {
-        if (a.type === 'HANDOVER') throw e;
+        if (a.type === 'HANDOVER' || a.type === 'ACCEPT_ORDER' || a.type === 'MARK_READY') throw e;
         Alert.alert('Couldn’t update', errorText(e));
         syncOrders();
         if (a.type === 'UPSERT_MEDICINE' || a.type === 'SET_IN_STOCK') {

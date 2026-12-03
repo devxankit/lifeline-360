@@ -2,17 +2,19 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from '@/modules/app-kit/rn';
 import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
 import {
-  Bell, ChevronDown, ChevronUp, CircleHelp, FileText, Globe, Info, Lock, LogOut, Mail, MapPin, MessageSquare, Pencil, Phone, Plus, ShieldCheck, Trash2, UserPlus, Users,
+  Bell, ChevronDown, ChevronRight, ChevronUp, CircleHelp, FileText, Globe, Info, Lock, LogOut, Mail, MapPin, MessageSquare, Pencil, Phone, Plus, ShieldCheck, Trash2, UserPlus, Users,
 } from 'lucide-react';
 import T from '../components/T';
 import { meApi, TICKET_STATUS, type Ticket } from '../api/me';
 import { AppBar, Avatar, BottomBar, Button, Chip, Field, IconButton, ListRow, RadioDot, Section, Toggle } from '../components/ui';
-import { DuoIcon } from '../components/brand';
-import { colors, radius, service } from '../theme';
+import { DuoIcon, Fade } from '../components/brand';
+import { colors, radius, service, shadow } from '../theme';
 import { bloodGroups } from '../data/catalog';
 import { Address, Contact, Member, dobToApi, useStore } from '../store/AppStore';
 import { authApi } from '../api/auth';
 import { ApiError } from '../api/client';
+import { AddressLocator } from '../components/AddressLocator';
+import { mapsApi } from '../api/maps';
 
 /* ------------------------------------------------------------- Profile tab */
 
@@ -26,42 +28,62 @@ export function ProfileScreen({ navigation }: any) {
     ]);
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 32 }}>
-        <View style={{ paddingTop: insets.top + 16, paddingHorizontal: 16, paddingBottom: 16, backgroundColor: colors.white, gap: 14 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-            <Avatar name={user?.name || 'You'} size={64} tint={{ bg: colors.teal, fg: colors.white }} />
-            <View style={{ flex: 1 }}>
-              <T w="extrabold" size={19}>{user?.name || 'Your profile'}</T>
-              <T size={13} color={colors.ink2}>+91 {user?.phone?.slice(0, 5)} {user?.phone?.slice(5)}</T>
+      <ScrollView contentContainerStyle={{ gap: 14, paddingBottom: 32 }}>
+        <View style={{ paddingTop: insets.top + 12, paddingHorizontal: 16, paddingBottom: 4, gap: 14 }}>
+          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 170 + insets.top }}>
+            <Fade color="#CDEDE6" to={colors.bg} direction="vertical" fromOpacity={1} toOpacity={1} />
+          </View>
+          <T w="extrabold" size={18}>Profile</T>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, borderRadius: radius.xl, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, ...shadow.card }}>
+            <View style={{ borderRadius: 34, borderWidth: 3, borderColor: colors.tealTint }}>
+              <Avatar name={user?.name || 'You'} size={62} tint={{ bg: colors.teal, fg: colors.white }} />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <T w="extrabold" size={18} numberOfLines={1}>{user?.name || 'Your profile'}</T>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <Phone size={13} color={colors.muted} />
+                <T size={13} color={colors.ink2}>+91 {user?.phone?.slice(0, 5)} {user?.phone?.slice(5)}</T>
+              </View>
             </View>
             <IconButton label="Edit profile" onPress={() => navigation.navigate('EditProfile')}>
-              <Pencil size={19} color={colors.teal} />
+              <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.tealTint, alignItems: 'center', justifyContent: 'center' }}>
+                <Pencil size={17} color={colors.teal} />
+              </View>
             </IconButton>
           </View>
-          <Pressable onPress={() => navigation.navigate(membership ? 'Membership' : 'MembershipPlans')} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: radius.md, backgroundColor: colors.amberSoft }}>
-            <DuoIcon name="membership" size={28} />
-            <View style={{ flex: 1 }}>
-              <T w="bold" size={14} color={colors.amberText}>{membership ? `${membership.plan === 'annual' ? 'Annual' : 'Monthly'} member` : 'Become a member'}</T>
-              <T size={12} color={colors.amberText}>{membership ? `Valid till ${membership.validTill}` : 'Benefits for the whole family'}</T>
+          <Pressable
+            onPress={() => navigation.navigate(membership ? 'Membership' : 'MembershipPlans')}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: membership ? colors.tealDeep : '#FFF1C9', opacity: pressed ? 0.92 : 1, ...shadow.card })}>
+            {membership ? <Fade color={colors.teal} to={colors.tealDeep} fromOpacity={1} toOpacity={1} /> : <Fade color="#FFF6D9" to="#FFE7A6" fromOpacity={1} toOpacity={1} />}
+            <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: membership ? 'rgba(255,255,255,0.14)' : colors.white, alignItems: 'center', justifyContent: 'center' }}>
+              <DuoIcon name="membership" size={28} />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <T w="extrabold" size={14.5} color={membership ? colors.white : colors.amberText}>{membership ? `${membership.plan === 'annual' ? 'Annual' : 'Monthly'} member` : 'Become a member'}</T>
+              <T size={12} color={membership ? '#BDE7DF' : colors.amberText}>{membership ? `Active · valid till ${membership.validTill}` : 'Benefits for the whole family'}</T>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, height: 32, paddingHorizontal: 12, borderRadius: 16, backgroundColor: membership ? 'rgba(255,255,255,0.16)' : colors.amberText }}>
+              <T w="bold" size={12} color={colors.white}>{membership ? 'View card' : 'Join'}</T>
+              <ChevronRight size={14} color={colors.white} strokeWidth={2.6} />
             </View>
           </Pressable>
         </View>
-        <Section title="Account">
-          <ListRow icon={<MapPin size={18} color={colors.teal} />} title="Saved addresses" onPress={() => navigation.navigate('Addresses', {})} />
-          <ListRow icon={<Users size={18} color={service.nursing.fg} />} iconBg={service.nursing.bg} title="Family members" onPress={() => navigation.navigate('Family')} />
+        <Section card title="Account">
+          <ListRow icon={<MapPin size={18} color={colors.teal} />} title="Saved addresses" subtitle="Home, work and other places" onPress={() => navigation.navigate('Addresses', {})} />
+          <ListRow icon={<Users size={18} color={service.nursing.fg} />} iconBg={service.nursing.bg} title="Family members" subtitle="Book care for the people you love" onPress={() => navigation.navigate('Family')} />
           <ListRow icon={<Phone size={18} color={colors.red} />} iconBg={colors.redSoft} title="Emergency contacts" subtitle="Alerted when you book an ambulance" last onPress={() => navigation.navigate('EmergencyContacts')} />
         </Section>
-        <Section title="Settings">
-          <ListRow icon={<Bell size={18} color={colors.teal} />} title="Notifications" onPress={() => navigation.navigate('NotificationPrefs')} />
-          <ListRow icon={<Globe size={18} color={colors.teal} />} title="Language" subtitle="English" last onPress={() => navigation.navigate('Language')} />
+        <Section card title="Settings">
+          <ListRow icon={<Bell size={18} color={colors.blue} />} iconBg={colors.skySoft} title="Notifications" subtitle="Bookings, reports and offers" onPress={() => navigation.navigate('NotificationPrefs')} />
+          <ListRow icon={<Globe size={18} color={colors.blue} />} iconBg={colors.skySoft} title="Language" subtitle="English" last onPress={() => navigation.navigate('Language')} />
         </Section>
-        <Section title="Support">
+        <Section card title="Support">
           <ListRow icon={<CircleHelp size={18} color={colors.teal} />} title="Help & support" onPress={() => navigation.navigate('Help')} />
           <ListRow icon={<FileText size={18} color={colors.teal} />} title="Terms & conditions" onPress={() => navigation.navigate('Legal', { kind: 'terms' })} />
           <ListRow icon={<Lock size={18} color={colors.teal} />} title="Privacy policy" onPress={() => navigation.navigate('Legal', { kind: 'privacy' })} />
           <ListRow icon={<Info size={18} color={colors.teal} />} title="About Lifeline 360" last onPress={() => navigation.navigate('Legal', { kind: 'about' })} />
         </Section>
-        <Section>
+        <Section card>
           <ListRow icon={<LogOut size={18} color={colors.redText} />} iconBg={colors.redSoft} title="Log out" danger last onPress={confirmLogout} />
         </Section>
         <T size={12} color={colors.faint} center>Lifeline 360 · version 1.0.0 (demo)</T>
@@ -161,7 +183,10 @@ export function AddressFormScreen({ navigation, route }: any) {
   const existing = addresses.find((a) => a.id === route.params?.id);
   const [a, setA] = useState<Address>(existing ?? { id: String(Date.now()), label: 'Home', line: '', area: '', city: 'Bengaluru', pincode: '' });
   const set = (k: keyof Address) => (v: string) => setA((x) => ({ ...x, [k]: v }));
-  const ok = a.line.trim() && a.area.trim() && a.city.trim() && /^\d{6}$/.test(a.pincode);
+  const lineShort = a.line.trim().length > 0 && a.line.trim().length < 5;
+  const cityShort = a.city.trim().length > 0 && a.city.trim().length < 2;
+  const ok = a.line.trim().length >= 5 && a.area.trim().length >= 1 && a.city.trim().length >= 2 && /^\d{6}$/.test(a.pincode);
+  const [saving, setSaving] = useState(false);
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <AppBar title={existing ? 'Edit address' : 'Add address'} />
@@ -169,15 +194,38 @@ export function AddressFormScreen({ navigation, route }: any) {
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {['Home', 'Work', 'Parents', 'Other'].map((l) => <Chip key={l} label={l} active={a.label === l} onPress={() => set('label')(l)} />)}
         </View>
-        <Field label="House / flat, street" value={a.line} onChangeText={set('line')} placeholder="12th Main, HAL 2nd Stage" />
+        <AddressLocator
+          location={a.location}
+          onPlace={(p) => setA((x) => ({ ...x, line: p.line || x.line, area: p.area || x.area, city: p.city || x.city, pincode: p.pincode || x.pincode, location: p.location }))}
+          onMove={(location) => setA((x) => ({ ...x, location }))}
+        />
+        <Field label="House / flat, street" value={a.line} onChangeText={set('line')} placeholder="12th Main, HAL 2nd Stage" hint={lineShort ? 'Enter at least 5 characters' : undefined} />
         <Field label="Area / locality" value={a.area} onChangeText={set('area')} placeholder="Indiranagar" />
         <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Field label="City" value={a.city} onChangeText={set('city')} style={{ flex: 1 }} />
+          <Field label="City" value={a.city} onChangeText={set('city')} style={{ flex: 1 }} hint={cityShort ? 'Enter full city name' : undefined} />
           <Field label="Pincode" value={a.pincode} onChangeText={(t) => set('pincode')(t.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" style={{ flex: 1 }} />
         </View>
       </ScrollView>
       <BottomBar>
-        <Button title="Save address" style={{ flex: 1 }} disabled={!ok} onPress={() => { saveAddress(a); selectAddress(a.id); navigation.goBack(); }} />
+        <Button
+          title="Save address"
+          style={{ flex: 1 }}
+          disabled={!ok}
+          loading={saving}
+          onPress={async () => {
+            const clean = { ...a, line: a.line.trim(), area: a.area.trim(), city: a.city.trim(), pincode: a.pincode.trim() };
+            // Typed by hand without a pin: place it from the text (best effort; bookings geocode again if this fails).
+            if (!clean.location) {
+              setSaving(true);
+              const p = await mapsApi.geocode(`${clean.line}, ${clean.area}, ${clean.city} ${clean.pincode}`).catch(() => null);
+              setSaving(false);
+              if (p) clean.location = p.location;
+            }
+            saveAddress(clean);
+            selectAddress(clean.id);
+            navigation.goBack();
+          }}
+        />
       </BottomBar>
     </KeyboardAvoidingView>
   );

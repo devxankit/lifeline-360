@@ -15,9 +15,11 @@ import { deliveredSchema, storeStatusSchema, vendorAcceptSchema, vendorItemSchem
  */
 const router = Router()
 
-router.use(protect, requireRole('driver', 'vendor', 'caretaker'))
+router.use(protect, requireRole('driver', 'vendor', 'caretaker', 'blood_bank', 'lab'))
 router.get('/me', partner.me)
 router.put('/profile', partner.updateProfile)
+router.put('/profile/draft', partner.saveDraft)
+router.put('/location', partner.setLocation)
 router.put('/bank', partner.updateBank)
 router.post('/documents/:type', uploadDocument, partner.uploadDocument)
 router.post('/submit', partner.submit)

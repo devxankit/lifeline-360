@@ -33,6 +33,11 @@ export const NOTIFICATION_TEMPLATES = [
   { key: 'lab.sample_collected', to: 'customer', service: 'lab', title: 'Sample collected', body: 'Your sample for {{code}} is on its way to the lab.' },
   { key: 'lab.report_ready', to: 'customer', service: 'lab', title: 'Your report is ready', body: 'Open the report for {{code}} in the app.' },
   { key: 'lab.cancelled', to: 'customer', service: 'lab', title: 'Lab booking cancelled', body: 'Booking {{code}} was cancelled. {{reason}}' },
+  { key: 'lab.rescheduled', to: 'customer', service: 'lab', title: 'Collection rescheduled', body: 'Sample collection for {{code}} is now on {{slot}}.' },
+  // Laboratory panel (to the lab)
+  { key: 'labpanel.new_booking', to: 'lab', service: 'lab', title: 'New home collection booking', body: '{{code}}: {{tests}} for {{patient}} on {{slot}}. Assign a collector.' },
+  { key: 'labpanel.cancelled', to: 'lab', service: 'lab', title: 'Booking cancelled', body: '{{code}} on {{slot}} was cancelled by the customer.' },
+  { key: 'labpanel.paid', to: 'lab', service: 'payment', title: 'Booking paid online', body: '{{code}} was paid online ({{amount}}).' },
   // Doctor
   { key: 'doctor.booked', to: 'customer', service: 'doctor', title: 'Appointment booked', body: '{{doctor}} on {{start}}. Booking {{code}}.' },
   { key: 'doctor.completed', to: 'customer', service: 'doctor', title: 'Consultation notes', body: '{{doctor}} added notes for {{code}}. Open them in the app.' },
@@ -40,6 +45,9 @@ export const NOTIFICATION_TEMPLATES = [
   // Blood
   { key: 'blood.accepted', to: 'customer', service: 'blood', title: 'Blood units reserved', body: '{{bank}} reserved {{units}} × {{group}} for you. Collect before {{until}}.' },
   { key: 'blood.declined', to: 'customer', service: 'blood', title: 'Blood bank couldn’t help', body: '{{bank}} couldn’t reserve {{group}} for {{code}}. Try another bank.' },
+  // Blood Bank panel (to the bank)
+  { key: 'bloodbank.request', to: 'blood_bank', service: 'blood', title: 'New blood request · {{urgency}}', body: '{{units}} × {{group}} {{component}} for {{patient}} ({{code}}). Please respond.' },
+  { key: 'bloodbank.cancelled', to: 'blood_bank', service: 'blood', title: 'Request cancelled', body: '{{code}} ({{units}} × {{group}}) was cancelled by the requester.{{returned}}' },
   // Money & accounts
   { key: 'payment.received', to: 'customer', service: 'payment', title: 'Payment received', body: 'We received {{amount}} for {{code}}. Thank you.' },
   { key: 'membership.activated', to: 'customer', service: 'membership', title: 'Membership active', body: 'Your Lifeline 360 {{plan}} membership is active until {{until}}.' },

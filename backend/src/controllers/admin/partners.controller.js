@@ -1,18 +1,20 @@
 import { KycDocType, KycDocument, PARTNER_ROLES, PARTNER_STATUSES, Partner } from '../../models/partners/index.js'
-import User from '../../models/auth/User.js'
-import { blockers, documentChecklist, partnerOut, sendPrivateFile } from '../../services/partner.service.js'
+import { findAccountIds } from '../../models/auth/accounts.js'
+import { blockers, documentChecklist, partnerOut, registrationProgress, sendPrivateFile } from '../../services/partner.service.js'
 import { audit } from '../../services/audit.service.js'
 import { hasPermission } from '../../middleware/authMiddleware.js'
 import { ApiError } from '../../utils/ApiError.js'
 import { escapeRegex, listMeta, parseListQuery } from '../../utils/pagination.js'
 import { crudController } from './crud.factory.js'
 import { notify } from '../../services/notify.service.js'
+import { ensureListing, syncListing } from '../../services/bloodbank.service.js'
 
-const VIEW_PERMISSION = { driver: 'drivers.view', vendor: 'vendors.view', caretaker: 'caretakers.view' }
-const WRITE_PERMISSION = { driver: 'drivers.write', vendor: 'vendors.write', caretaker: 'caretakers.write' }
+const VIEW_PERMISSION = { driver: 'drivers.view', vendor: 'vendors.view', caretaker: 'caretakers.view', blood_bank: 'bloodBanks.view', lab: 'labs.view' }
+const WRITE_PERMISSION = { driver: 'drivers.write', vendor: 'vendors.write', caretaker: 'caretakers.write', blood_bank: 'bloodBanks.write', lab: 'labs.write' }
 
 /** Staff may see a partner via the KYC queue (kyc.view) or that role's section (e.g. drivers.view). */
-const canSeeRole = (admin, role) => hasPermission(admin, 'kyc.view') || hasPermission(admin, VIEW_PERMISSION[role])
+// Partner-panel staff (admin logins scoped to one lab / blood bank) never see other partners.
+const canSeeRole = (admin, role) => !admin?.scope?.kind && (hasPermission(admin, 'kyc.view') || hasPermission(admin, VIEW_PERMISSION[role]))
 
 async function loadPartner(req) {
   const partner = await Partner.findById(req.params.id).populate('user', 'phone name status')
@@ -34,17 +36,20 @@ export async function list(req, res) {
   if (PARTNER_STATUSES.includes(req.query.status)) filter.status = req.query.status
   if (q.search) {
     const rx = new RegExp(escapeRegex(q.search), 'i')
-    const users = await User.find({ phone: rx }).select('_id').limit(50).lean()
-    filter.$or = [{ displayName: rx }, { city: rx }, { area: rx }, { 'details.vehicle.plate': rx }, { user: { $in: users.map((u) => u._id) } }]
+    const roleList = typeof filter.role === 'string' ? [filter.role] : roles
+    const userIds = await findAccountIds(roleList, { phone: rx })
+    filter.$or = [{ displayName: rx }, { city: rx }, { area: rx }, { 'details.vehicle.plate': rx }, { user: { $in: userIds } }]
   }
   const [items, total, counts] = await Promise.all([
     Partner.find(filter).sort(q.sort).skip(q.skip).limit(q.limit).populate('user', 'phone name status').lean(),
     Partner.countDocuments(filter),
     Partner.aggregate([{ $match: { role: filter.role } }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
   ])
+  // Unfinished registrations: say how far each got, so the team can follow up.
+  const progress = await Promise.all(items.map(async (p) => (p.status === 'draft' ? registrationProgress(p, await documentChecklist(p)) : null)))
   res.json({
     success: true,
-    data: items.map((p) => ({ ...partnerOut(p), user: p.user, createdAt: p.createdAt })),
+    data: items.map((p, i) => ({ ...partnerOut(p), user: p.user, createdAt: p.createdAt, updatedAt: p.updatedAt, progress: progress[i] })),
     meta: { ...listMeta(q, total), byStatus: Object.fromEntries(counts.map((c) => [c._id, c.count])) },
   })
 }
@@ -61,6 +66,8 @@ export async function getOne(req, res) {
       createdAt: partner.createdAt,
       documents,
       blockers: blockers(partner, documents, { forApproval: true }),
+      progress: registrationProgress(partner, documents),
+      updatedAt: partner.updatedAt,
     },
   })
 }
@@ -120,8 +127,14 @@ export async function review(req, res) {
   partner.reviewedAt = new Date()
   partner.reviewedBy = req.admin._id
   await partner.save()
-  if (decision === 'approve') notify('partner.approved', partner.user?._id ?? partner.user, {}, { dedupeKey: `partner.approved:${partner._id}` })
-  if (decision === 'reject') notify('partner.rejected', partner.user?._id ?? partner.user, { reason: reason || 'Please check your documents and submit again.' }, { dedupeKey: `partner.rejected:${partner._id}:${Date.now()}` })
+  // Blood banks: approval publishes the bank to customers; suspension hides it again.
+  if (partner.role === 'blood_bank') {
+    if (decision === 'approve') await ensureListing(partner)
+    else await syncListing(partner)
+  }
+  const app = partner.role === 'blood_bank' ? 'bloodbank' : partner.role === 'lab' ? 'lab' : undefined
+  if (decision === 'approve') notify('partner.approved', partner.user?._id ?? partner.user, {}, { app, dedupeKey: `partner.approved:${partner._id}` })
+  if (decision === 'reject') notify('partner.rejected', partner.user?._id ?? partner.user, { reason: reason || 'Please check your documents and submit again.' }, { app, dedupeKey: `partner.rejected:${partner._id}:${Date.now()}` })
   await audit(req, { action: `partner.${decision}`, entity: 'Partner', entityId: partner._id, before, after: { status: partner.status }, meta: { role: partner.role, reason } })
   return getOne(req, res)
 }

@@ -78,6 +78,68 @@ export const PROFILE_SCHEMAS = {
       location: z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) }).optional(),
     }),
   }),
+  /** Blood bank (Blood Bank panel at /blood-bank). Becomes a catalogue listing once approved. */
+  blood_bank: z.object({
+    displayName: req('the blood bank’s name', 120),
+    city: req('the city', 80),
+    area: req('the area', 80),
+    details: z.object({
+      category: z.enum(['Hospital-based', 'Standalone', 'Government', 'Charitable / NGO'], { error: 'Choose the type of blood bank' }),
+      parentHospital: text(120),
+      inCharge: req('the medical officer in charge', 80),
+      licenceNo: req('the blood bank licence number', 60),
+      phone: z
+        .string({ error: 'Enter the blood bank’s phone number' })
+        .trim()
+        .transform((v) => v.replace(/[\s-]/g, ''))
+        .refine((v) => /^(\+91)?\d{10,11}$/.test(v), 'Enter a 10–11 digit phone or landline number'),
+      email: z.union([z.literal(''), z.string().trim().toLowerCase().email('Enter a valid email')]).default(''),
+      address: req('the full address', 300),
+      pincode: z.string().trim().regex(/^\d{6}$/, 'Enter a 6-digit pincode'),
+      open24x7: z.boolean().default(true),
+      opensAt: time.default('09:00'),
+      closesAt: time.default('21:00'),
+      /** How far (km) the bank accepts requests from; also used to sort it for customers. */
+      serviceRadiusKm: z.coerce.number().min(1, 'At least 1 km').max(200, 'At most 200 km').default(25),
+      serviceAreas: list(30),
+      components: z.array(z.enum(['Whole blood', 'Red cells (PRBC)', 'Platelets', 'Plasma (FFP)'])).min(1, 'Choose at least one component you supply').default(['Whole blood']),
+      location: z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) }).optional(),
+    }),
+  }),
+  /** Diagnostic laboratory (Laboratory panel at /lab). Its tests go live to customers once approved. */
+  lab: z.object({
+    displayName: req('the laboratory’s name', 120),
+    city: req('the city', 80),
+    area: req('the area', 80),
+    details: z.object({
+      ownerName: req('the owner / director’s name', 80),
+      pathologist: req('the pathologist in charge', 80),
+      registrationNo: req('the clinical establishment registration number', 60),
+      accreditation: text(80), // e.g. NABL MC-1234
+      gstin: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .refine((v) => v === '' || GSTIN.test(v), 'Enter a valid 15-character GSTIN')
+        .default(''),
+      phone: z
+        .string({ error: 'Enter the lab’s phone number' })
+        .trim()
+        .transform((v) => v.replace(/[\s-]/g, ''))
+        .refine((v) => /^(\+91)?\d{10,11}$/.test(v), 'Enter a 10–11 digit phone or landline number'),
+      email: z.union([z.literal(''), z.string().trim().toLowerCase().email('Enter a valid email')]).default(''),
+      address: req('the full address', 300),
+      pincode: z.string().trim().regex(/^\d{6}$/, 'Enter a 6-digit pincode'),
+      opensAt: time.default('07:00'),
+      closesAt: time.default('20:00'),
+      about: text(1000),
+      /** Home sample collection: on/off, how far, and bookings per collection slot. */
+      homeCollection: z.boolean().default(true),
+      collectionRadiusKm: z.coerce.number().min(1, 'At least 1 km').max(100, 'At most 100 km').default(10),
+      slotCapacity: z.coerce.number().int().min(1, 'At least 1 booking per slot').max(200).default(10),
+      location: z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) }).optional(),
+    }),
+  }),
 }
 
 export const bankSchema = z.object({
@@ -129,3 +191,35 @@ export const docTypeSchema = z.object({
   active: z.boolean().default(true),
   sortOrder: z.coerce.number().int().min(0).max(9999).default(0),
 })
+
+/* ------------------------------------------------------------ draft saves */
+
+/** Detail keys a draft save may never set (managed elsewhere or checked only by the full save). */
+const DRAFT_EXCLUDED = new Set(['vehicle', 'collectors', 'bankCode'])
+const draftString = z.string().trim().max(1000)
+const draftValue = z.union([
+  draftString,
+  z.number().finite(),
+  z.boolean(),
+  z.array(z.string().trim().max(60)).max(30),
+  z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) }),
+])
+
+/**
+ * Lenient "save my progress" version of a role's profile: every field optional,
+ * only basic types checked, so a half-filled registration form can be kept on
+ * the server. Unknown detail keys are dropped. The full PROFILE_SCHEMAS check
+ * still runs on the real save, which is what marks the profile complete.
+ */
+export function draftProfileSchema(role) {
+  const detailKeys = Object.keys(PROFILE_SCHEMAS[role].shape.details.shape).filter((k) => !DRAFT_EXCLUDED.has(k))
+  return z.object({
+    displayName: draftString.max(120).optional(),
+    city: draftString.max(80).optional(),
+    area: draftString.max(80).optional(),
+    details: z
+      .object(Object.fromEntries(detailKeys.map((k) => [k, draftValue.optional()])))
+      .strip()
+      .default({}),
+  })
+}

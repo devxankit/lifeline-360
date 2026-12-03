@@ -6,7 +6,7 @@ import mongoose from 'mongoose'
  */
 const driverPresenceSchema = new mongoose.Schema(
   {
-    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'DriverAccount', required: true, unique: true },
     partner: { type: mongoose.Schema.Types.ObjectId, ref: 'Partner', required: true },
     online: { type: Boolean, default: false },
     ambulanceType: String,

@@ -155,6 +155,7 @@ function apply(s: Snapshot) {
       distance: BUILT_IN.hospitals.get(x.id)?.distance ?? x.city,
       ayushman: x.ayushman,
       emergency: x.emergency24x7,
+      location: x.location?.lat != null ? { lat: x.location.lat, lng: x.location.lng } : undefined,
     })),
   );
   replace(
@@ -249,26 +250,33 @@ async function load() {
 }
 
 let loading: Promise<void> | null = null;
+const runLoad = () => {
+  const p = load().finally(() => {
+    if (loading === p) loading = null;
+  });
+  loading = p;
+  return p;
+};
 
 /** Starts loading once; resolves when done or after `timeoutMs`, whichever is first. */
 export function catalogReady(timeoutMs = 4000): Promise<void> {
-  loading ??= load();
+  const active = loading ?? runLoad();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, timeoutMs);
   });
-  return Promise.race([loading, timeout]).finally(() => clearTimeout(timer));
+  return Promise.race([active, timeout]).finally(() => clearTimeout(timer));
 }
 
 /** Re-fetch the catalogue when the app returns to the foreground, so admin edits show up without a restart. */
 let lastRefresh = Date.now();
-export function refreshCatalog(minGapMs = 5_000) {
-  if (Date.now() - lastRefresh < minGapMs) return;
+export function refreshCatalog(minGapMs = 60_000) {
+  if (loading || Date.now() - lastRefresh < minGapMs) return;
   lastRefresh = Date.now();
-  loading = load();
+  runLoad();
 }
-AppState.addEventListener('change', (state) => {
-  if (state === 'active') refreshCatalog(30_000);
+AppState?.addEventListener?.('change', (state) => {
+  if (state === 'active') refreshCatalog(60_000);
 });
 
 /** Re-fetches on mount and returns a number that changes whenever the catalogue does. */

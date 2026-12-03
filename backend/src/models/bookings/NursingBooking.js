@@ -18,7 +18,7 @@ const point = { lat: Number, lng: Number }
 const nursingBookingSchema = new Schema(
   {
     code: { type: String, required: true, unique: true }, // LL-N-12345
-    customer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    customer: { type: Schema.Types.ObjectId, ref: 'CustomerAccount', required: true },
     status: { type: String, enum: NURSING_STATUSES, default: 'searching' },
     service: { code: String, name: String },
     package: { code: String, label: String, price: Number, note: String },
@@ -35,14 +35,14 @@ const nursingBookingSchema = new Schema(
     commissionPercent: Number,
     caretakerShare: Number,
     /** Customer's choice; offered first when free. */
-    preferredCaretaker: { type: Schema.Types.ObjectId, ref: 'User' },
-    caretaker: { type: Schema.Types.ObjectId, ref: 'User' },
+    preferredCaretaker: { type: Schema.Types.ObjectId, ref: 'CaretakerAccount' },
+    caretaker: { type: Schema.Types.ObjectId, ref: 'CaretakerAccount' },
     caretakerSnapshot: { name: String, title: String, phone: String },
-    offer: { caretaker: { type: Schema.Types.ObjectId, ref: 'User' }, expiresAt: Date },
+    offer: { caretaker: { type: Schema.Types.ObjectId, ref: 'CaretakerAccount' }, expiresAt: Date },
     offers: [
       {
         _id: false,
-        caretaker: { type: Schema.Types.ObjectId, ref: 'User' },
+        caretaker: { type: Schema.Types.ObjectId, ref: 'CaretakerAccount' },
         distanceKm: Number,
         offeredAt: Date,
         response: { type: String, enum: ['accepted', 'declined', 'timeout', 'withdrawn'] },
@@ -60,6 +60,8 @@ const nursingBookingSchema = new Schema(
     cashCollected: Boolean,
     payment: { status: { type: String, enum: ['due', 'paid'] }, method: { type: String, enum: ['online', 'cash'] }, paymentId: Schema.Types.ObjectId, amount: Number, discount: Number },
     rating: { stars: Number, text: String, at: Date, hidden: { type: Boolean, default: false }, hiddenReason: String },
+    /** Why nobody was offered the booking (set with status no_caretaker; cleared on retry). */
+    noMatchReason: String,
     cancelReason: String,
     cancelledBy: String,
     timeline: [{ _id: false, status: String, at: { type: Date, default: Date.now }, by: String, note: String }],

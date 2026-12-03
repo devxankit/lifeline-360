@@ -89,7 +89,8 @@ export function BloodBanksScreen({ navigation, route }: any) {
         {list.map((b) => {
           const n = b.stock[group] ?? 0;
           const ok = n >= units;
-          const level = n === 0 ? { t: 'Not available', bg: colors.redSoft, fg: colors.redText } : n <= 3 ? { t: `Only ${n} left`, bg: colors.amberSoft, fg: colors.amberText } : { t: `${n} units available`, bg: colors.greenSoft, fg: colors.greenText };
+          // Customers see whether a bank can meet the request, never how many units it holds.
+          const level = n === 0 ? { t: 'Not available', bg: colors.redSoft, fg: colors.redText } : !ok ? { t: 'Not enough units', bg: colors.redSoft, fg: colors.redText } : { t: 'Available', bg: colors.greenSoft, fg: colors.greenText };
           return (
             <View key={b.id} style={{ backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 14, gap: 10, opacity: n === 0 ? 0.7 : 1 }}>
               <View style={{ flexDirection: 'row', gap: 12 }}>
@@ -115,7 +116,7 @@ export function BloodBanksScreen({ navigation, route }: any) {
             </View>
           );
         })}
-        <T size={12} color={colors.muted} center style={{ marginTop: 4 }}>Stock is updated by each blood bank in its Lifeline panel.</T>
+        <T size={12} color={colors.muted} center style={{ marginTop: 4 }}>The blood bank confirms availability when you send a request.</T>
       </ScrollView>
     </View>
   );

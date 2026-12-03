@@ -3,7 +3,8 @@ import { BloodBank } from '../models/catalog/index.js'
 import { getSetting } from './settings.service.js'
 import { emitToOps, emitToUser } from '../sockets/index.js'
 import { ApiError } from '../utils/ApiError.js'
-import { bookingEvent } from './notify.service.js'
+import { bookingEvent, notify as notifyTemplate } from './notify.service.js'
+import { ownerOf } from './bloodbank.service.js'
 
 /** Blood requests (Phase 9). Accepting reserves the units from the bank's stock (Admin → Hospitals & blood banks). */
 
@@ -21,6 +22,8 @@ export function requestOut(r, viewer = 'customer') {
     patient: r.patient,
     hospital: r.hospital,
     reservedUntil: r.reservedUntil,
+    // Shown at the bank's counter to collect the reserved units.
+    collectCode: r.status === 'accepted' ? r.collectCode : undefined,
     bankNote: r.bankNote || '',
     cancelReason: r.cancelReason,
     timeline: r.timeline,
@@ -32,7 +35,13 @@ async function notify(r) {
   bookingEvent('blood', r)
   emitToUser(String(r.customer), 'blood:update', requestOut(r))
   emitToOps('ops:blood', { id: String(r._id), code: r.code, status: r.status, urgency: r.urgency })
+  // The bank's own panel, when the bank is a registered partner.
+  const owner = await ownerOf(r.bank?.code).catch(() => null)
+  if (owner) emitToUser(String(owner), 'bloodbank:update', { id: String(r._id), code: r.code, status: r.status, urgency: r.urgency })
+  return owner
 }
+
+const groupLabel = (g) => g.replace('-', '−')
 
 async function newCode() {
   for (let i = 0; i < 10; i++) {
@@ -46,6 +55,7 @@ export async function createRequest(customerId, input) {
   if ((await getSetting('service.blood.enabled')) === false) throw new ApiError(503, 'Blood requests are paused right now.', { code: 'SERVICE_OFF' })
   const bank = await BloodBank.findOne({ code: input.bank, active: true }).lean()
   if (!bank) throw ApiError.validation('Please correct the highlighted fields.', { bank: 'Choose a blood bank' })
+  if (bank.accepting === false) throw new ApiError(409, `${bank.name} isn’t taking requests right now. Please choose another blood bank.`, { code: 'BANK_NOT_ACCEPTING' })
   const r = await BloodRequest.create({
     code: await newCode(),
     customer: customerId,
@@ -60,12 +70,15 @@ export async function createRequest(customerId, input) {
     contactPhone: input.contactPhone,
     timeline: [{ status: 'pending', by: 'customer' }],
   })
-  await notify(r)
+  const owner = await notify(r)
+  if (owner) {
+    notifyTemplate('bloodbank.request', owner, { code: r.code, units: r.units, group: groupLabel(r.group), component: r.component.toLowerCase(), patient: r.patient || 'a patient', urgency: r.urgency }, { ref: { type: 'blood', id: String(r._id) }, dedupeKey: `bloodbank.request:${r._id}` })
+  }
   return r
 }
 
-/** Admin, for the bank: accept (reserves stock) or decline. */
-export async function respond(id, { decision, note, reserveHours }) {
+/** The bank (its panel) or an admin for it: accept (reserves stock) or decline. */
+export async function respond(id, { decision, note, reserveHours }, by = 'admin') {
   const r = await BloodRequest.findOne({ _id: id, status: 'pending' })
   if (!r) throw new ApiError(409, 'Only pending requests can be answered', { code: 'STALE' })
   if (decision === 'accept') {
@@ -74,11 +87,12 @@ export async function respond(id, { decision, note, reserveHours }) {
     if (!ok) throw new ApiError(409, `The bank has fewer than ${r.units} units of ${r.group} — update its stock or decline`, { code: 'NO_STOCK' })
     r.status = 'accepted'
     r.reservedUntil = new Date(Date.now() + (reserveHours || 6) * 3600000)
+    r.collectCode = String(Math.floor(1000 + Math.random() * 9000))
   } else {
     r.status = 'declined'
   }
   r.bankNote = note || ''
-  r.timeline.push({ status: r.status, by: 'admin', note })
+  r.timeline.push({ status: r.status, by, note })
   await r.save()
   await notify(r)
   return r
@@ -101,12 +115,16 @@ export async function cancelRequest(id, { by, reason = '', customerId }) {
   const r = await BloodRequest.findOne({ _id: id, ...(customerId ? { customer: customerId } : {}) })
   if (!r) throw new ApiError(404, 'Request not found')
   if (!['pending', 'accepted'].includes(r.status)) throw new ApiError(409, 'This request is already closed', { code: 'NOT_CANCELLABLE' })
-  if (r.status === 'accepted') await BloodBank.updateOne({ code: r.bank.code }, { $inc: { [`stock.${r.group}`]: r.units } })
+  const wasAccepted = r.status === 'accepted'
+  if (wasAccepted) await BloodBank.updateOne({ code: r.bank.code }, { $inc: { [`stock.${r.group}`]: r.units } })
   r.status = 'cancelled'
   r.cancelledBy = by
   r.cancelReason = reason
   r.timeline.push({ status: 'cancelled', by, note: reason })
   await r.save()
-  await notify(r)
+  const owner = await notify(r)
+  if (owner && by === 'customer') {
+    notifyTemplate('bloodbank.cancelled', owner, { code: r.code, units: r.units, group: groupLabel(r.group), returned: wasAccepted ? ' The reserved units are back in your stock.' : '' }, { ref: { type: 'blood', id: String(r._id) }, dedupeKey: `bloodbank.cancelled:${r._id}` })
+  }
   return r
 }

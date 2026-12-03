@@ -10,8 +10,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
  * Access token: short-lived JWT. `typ` keeps app tokens and admin tokens from
  * ever being accepted in each other's place.
  */
-export function signAccessToken({ subjectType, subject, app }) {
-  return jwt.sign({ typ: subjectType, app }, env.auth.accessSecret, {
+export function signAccessToken({ subjectType, subject, app, account }) {
+  return jwt.sign({ typ: subjectType, app, ...(account ? { acct: account } : {}) }, env.auth.accessSecret, {
     subject: String(subject),
     expiresIn: env.auth.accessTtl,
   })
@@ -29,13 +29,14 @@ export function verifyAccessToken(token, expectedType) {
   return payload
 }
 
-async function createRefreshToken({ subjectType, subject, app, family, req }) {
+async function createRefreshToken({ subjectType, subject, app, account = '', family, req }) {
   const token = randomToken()
   const days = subjectType === 'admin' ? env.auth.adminRefreshTtlDays : env.auth.refreshTtlDays
   await RefreshToken.create({
     subjectType,
     subject,
     app,
+    account,
     tokenHash: sha256(token),
     family: family || randomToken(12),
     expiresAt: new Date(Date.now() + days * DAY_MS),
@@ -45,11 +46,11 @@ async function createRefreshToken({ subjectType, subject, app, family, req }) {
   return { token, expiresAt: new Date(Date.now() + days * DAY_MS) }
 }
 
-/** Issues a fresh access + refresh pair (sign-in). */
-export async function issueTokens({ subjectType, subject, app, req }) {
-  const refresh = await createRefreshToken({ subjectType, subject, app, req })
+/** Issues a fresh access + refresh pair (sign-in). `account` = the login collection (app users only). */
+export async function issueTokens({ subjectType, subject, app, account, req }) {
+  const refresh = await createRefreshToken({ subjectType, subject, app, account, req })
   return {
-    accessToken: signAccessToken({ subjectType, subject, app }),
+    accessToken: signAccessToken({ subjectType, subject, app, account }),
     refreshToken: refresh.token,
     refreshExpiresAt: refresh.expiresAt,
   }
@@ -76,6 +77,7 @@ export async function rotateRefreshToken(rawToken, expectedType, req) {
     subjectType: stored.subjectType,
     subject: stored.subject,
     app: stored.app,
+    account: stored.account,
     family: stored.family,
     req,
   })
@@ -86,7 +88,8 @@ export async function rotateRefreshToken(rawToken, expectedType, req) {
   return {
     subject: stored.subject,
     app: stored.app,
-    accessToken: signAccessToken({ subjectType: stored.subjectType, subject: stored.subject, app: stored.app }),
+    account: stored.account,
+    accessToken: signAccessToken({ subjectType: stored.subjectType, subject: stored.subject, app: stored.app, account: stored.account }),
     refreshToken: next.token,
     refreshExpiresAt: next.expiresAt,
   }
@@ -97,8 +100,9 @@ export async function revokeRefreshToken(rawToken) {
   await RefreshToken.updateOne({ tokenHash: sha256(rawToken), revokedAt: null }, { revokedAt: new Date() })
 }
 
-export async function revokeAllFor(subjectType, subject) {
-  await RefreshToken.updateMany({ subjectType, subject, revokedAt: null }, { revokedAt: new Date() })
+/** Revokes every session of a subject; for app users pass `account` to limit it to one login. */
+export async function revokeAllFor(subjectType, subject, account) {
+  await RefreshToken.updateMany({ subjectType, subject, revokedAt: null, ...(account ? { account } : {}) }, { revokedAt: new Date() })
 }
 
 /* ----------------------------------------------------- admin cookies (web) */

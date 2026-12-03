@@ -86,9 +86,25 @@ r = await j('POST', '/app/medicine/orders', { items: [{ medicine: 'm2', qty: 1 }
 await waitOffer(v1, o3.id); r = await j('POST', `/partner/vendor/orders/${o3.id}/accept`, { items: [{ medicine: 'm2', unavailable: true }, { medicine: 'm4', qty: 2 }] }, T(v1))
 ok('pharmacy can add a catalogue medicine to the quote', r.b.data?.items?.some((i) => i.medicine === 'm4' && i.qty === 2 && i.price === 30), r.b)
 r = await j('POST', `/app/medicine/orders/${o3.id}/quote`, { accept: false }, T(cust)); ok('declined quote → cancelled', r.b.data?.status === 'cancelled', r.b)
-r = await j('POST', '/app/medicine/orders', { items: [{ medicine: 'm3', qty: 1 }], address: ADDR }, T(cust)); const o4 = r.b.data
-await sleep(800); r = await j('GET', `/app/medicine/orders/${o4.id}`, null, T(cust)); ok('nobody stocks it → no_vendor', r.b.data.status === 'no_vendor', r.b.data.status)
-r = await j('POST', `/app/medicine/orders/${o4.id}/retry`, null, T(cust)); ok('retry allowed', r.s === 200, r.b)
+// Availability: only codes a reachable open store stocks; never counts.
+r = await j('POST', '/app/medicine/availability', { address: { city: ADDR.city, pincode: ADDR.pincode, location: ADDR.location } }, T(cust))
+ok('availability lists what nearby stores stock', r.s === 200 && r.b.data.available.includes('m1') && r.b.data.available.includes('m4') && !r.b.data.available.includes('m3') && r.b.data.stores === 2 && r.b.data.reason === null, r.b)
+r = await j('POST', '/app/medicine/availability', { address: { city: 'Shillong', pincode: '793001', location: { lat: 25.57, lng: 91.88 } } }, T(cust))
+ok('far address → out of range', r.b.data?.stores === 0 && r.b.data.reason === 'out_of_range' && r.b.data.available.length === 0, r.b)
+r = await j('POST', '/app/medicine/availability', { address: { city: ADDR.city, location: ADDR.location }, items: ['m3'] }, T(cust)); ok('unstocked item → not_stocked', r.b.data?.reason === 'not_stocked', r.b)
+r = await j('PUT', '/partner/location', { lat: 28.6321, lng: 77.2181 }, T(v4)); ok('store saves its GPS location in one step', r.s === 200 && r.b.data?.partner.details.location?.lat === 28.6321 && r.b.data.partner.details.pincode === '110001', r.b)
+r = await j('PUT', '/partner/location', { lat: 0, lng: 0 }, T(v4)); ok('blank GPS position refused', r.s === 422, r.b)
+// Nobody nearby stocks it: the order is refused up front with the reason, instead of failing after it's placed.
+r = await j('POST', '/app/medicine/orders', { items: [{ medicine: 'm3', qty: 1 }], address: ADDR }, T(cust)); ok('order nobody can fill is refused', r.s === 422 && r.b.code === 'NOT_AVAILABLE_NEARBY' && /m3|in stock/i.test(r.b.message), r.b)
+r = await j('POST', '/app/medicine/orders', { items: [{ medicine: 'm1', qty: 1 }], address: { ...ADDR, city: 'Shillong', pincode: '793001', location: { lat: 25.57, lng: 91.88 } } }, T(cust)); ok('address no store reaches is refused', r.s === 422 && /delivers to this address/.test(r.b.message), r.b)
+// Every store that has it passes → no_vendor, with the reason; retry tries again.
+r = await j('POST', '/app/medicine/orders', { items: [{ medicine: 'm2', qty: 1 }], address: ADDR }, T(cust)); const o4 = r.b.data
+await waitOffer(v1, o4.id); await j('POST', `/partner/vendor/orders/${o4.id}/reject`, { reason: 'busy' }, T(v1))
+await sleep(500); r = await j('GET', `/app/medicine/orders/${o4.id}`, null, T(cust))
+ok('all who stock it declined → no_vendor with reason', r.b.data.status === 'no_vendor' && r.b.data.noVendorReason === 'all_declined' && /couldn’t take/.test(r.b.data.noVendorMessage), r.b.data)
+r = await A('GET', `/bookings/medicine/${o4.id}`); ok('admin sees the no-store reason', r.b.data?.noVendorReason === 'all_declined', r.b.data?.noVendorReason)
+r = await j('POST', `/app/medicine/orders/${o4.id}/retry`, null, T(cust)); ok('retry allowed', r.s === 200 && !r.b.data.noVendorReason, r.b)
+await waitOffer(v1, o4.id); await j('POST', `/partner/vendor/orders/${o4.id}/reject`, { reason: 'busy' }, T(v1)); await sleep(300)
 
 // store closed passes offers on; customer cancel; closed store gets no offers
 r = await j('POST', '/app/medicine/orders', { items: [{ medicine: 'm1', qty: 1 }], address: ADDR }, T(cust)); const o5 = r.b.data
@@ -119,6 +135,8 @@ ok('customers don’t see it yet', !(await pubHas(added.id)))
 r = await j('POST', '/app/medicine/cart', { items: [{ medicine: added.id, qty: 1 }] }, T(cust)); ok('customers can’t order it yet', r.s === 422 || r.s === 404, r.b)
 r = await j('PUT', `/partner/vendor/catalogue/${added.id}`, { price: 95, stock: 10, name: 'Zincovit Tablets' }, T(v1)); ok('pharmacy can correct it while waiting', r.s === 200 && r.b.data.name === 'Zincovit Tablets' && r.b.data.price === 95, r.b)
 r = await j('PUT', `/partner/vendor/catalogue/${added.id}`, { price: 90 }, T(v2)); ok('other pharmacy can’t stock it yet', r.s === 404, r.b)
+r = await A('GET', '/catalog/medicines?limit=200'); const m1Row = (r.b.data || []).find((x) => x.code === 'm1'), m3Row = (r.b.data || []).find((x) => x.code === 'm3')
+ok('admin sees how many stores stock each medicine', m1Row?.stockedBy >= 2 && m3Row?.stockedBy === 0, { m1: m1Row?.stockedBy, m3: m3Row?.stockedBy })
 r = await A('GET', '/catalog/medicines?active=false'); const pendingRow = (r.b.data || []).find((x) => x.code === added.id)
 ok('admin sees it hidden, with the pharmacy name', pendingRow && pendingRow.active === false && pendingRow.addedByName, r.b.data)
 const { id: _id, createdAt: _c, updatedAt: _u, addedBy: _a, addedByName: _n, __v: _v, ...pendingBody } = pendingRow

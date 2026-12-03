@@ -72,11 +72,37 @@ async function send(method: string, path: string, body?: unknown, token?: string
   } catch {
     throw new ApiError('Cannot reach Lifeline 360. Check your internet connection and try again.', 0, 'NETWORK');
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.success === false) {
-    throw new ApiError(data.message || 'Something went wrong. Please try again.', res.status, data.code, data.fieldErrors);
+  const data = await res.json().catch(() => null);
+  // No JSON from a 5xx (or a 502/503/504) means the server itself couldn't be reached — down, restarting,
+  // or behind a gateway — not that it rejected the request.
+  if (res.status >= 502 || (!data && res.status >= 500)) {
+    throw new ApiError('Lifeline 360 is not reachable right now. Please try again in a moment.', res.status, 'UNREACHABLE');
+  }
+  if (!res.ok || !data || data.success === false) {
+    // In development the server adds its stack trace: show it so a real 500 can be traced.
+    if (import.meta.env.DEV && data?.stack) console.error(`[api] ${method} ${path} → ${res.status}\n${data.stack}`);
+    throw new ApiError(data?.message || 'Something went wrong. Please try again.', res.status, data?.code, data?.fieldErrors);
   }
   return data;
+}
+
+/** Seconds until the access token expires (from its JWT `exp`), or null if it can't be read. */
+function secondsLeft(token: string): number | null {
+  try {
+    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const { exp } = JSON.parse(atob(part.padEnd(part.length + ((4 - (part.length % 4)) % 4), '=')));
+    return typeof exp === 'number' ? exp - Date.now() / 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One refresh at a time, shared by every call that needs it. */
+function refreshOnce(): Promise<boolean> {
+  refreshing ??= refreshSession().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
 }
 
 async function refreshSession(): Promise<boolean> {
@@ -100,22 +126,30 @@ async function refreshSession(): Promise<boolean> {
 export async function api<T = any>(method: string, path: string, body?: unknown, auth = true): Promise<T> {
   if (!auth) return send(method, path, body);
 
-  const current = await loadSession();
+  let current = await loadSession();
   if (!current) throw new ApiError('Please sign in again.', 401, 'NO_SESSION');
+  // Refresh just before the access token runs out, so requests never go out with a dead token
+  // (each of those shows up as a 401 in the browser console even though it recovers).
+  const left = secondsLeft(current.accessToken);
+  if (left !== null && left < 30) {
+    await refreshOnce();
+    current = await loadSession();
+    if (!current) throw new ApiError('Please sign in again.', 401, 'NO_SESSION');
+  }
   try {
     return await send(method, path, body, current.accessToken);
   } catch (err) {
     if (!(err instanceof ApiError) || err.status !== 401 || err.code !== 'TOKEN_EXPIRED') {
-      if (err instanceof ApiError && err.status === 403 && err.code === 'ACCOUNT_BLOCKED') {
+      if (
+        err instanceof ApiError &&
+        ((err.status === 401 && err.code !== 'NO_SESSION') || (err.status === 403 && err.code === 'ACCOUNT_BLOCKED'))
+      ) {
         await saveSession(null);
         onExpired();
       }
       throw err;
     }
-    refreshing ??= refreshSession().finally(() => {
-      refreshing = null;
-    });
-    if (!(await refreshing)) throw err;
+    if (!(await refreshOnce())) throw err;
     return send(method, path, body, session!.accessToken);
   }
 }

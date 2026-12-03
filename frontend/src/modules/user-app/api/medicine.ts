@@ -27,9 +27,15 @@ export type MedicineOrder = {
   vendor: { name?: string; area?: string } | null;
   deliveryOtp?: string;
   cancelReason?: string;
+  /** Set when no pharmacy could take the order: no_open_store | out_of_range | not_stocked | all_declined. */
+  noVendorReason?: string;
+  noVendorMessage?: string;
   createdAt: string;
   timeline: { status: MedicineStatus; at: string; by?: string; note?: string }[];
 };
+
+/** What partner pharmacies can deliver to an address right now (codes only, never stock counts). */
+export type Availability = { stores: number; available: string[]; reason: 'no_open_store' | 'out_of_range' | 'not_stocked' | null; message: string };
 
 export type PickedFile = { uri: string; name: string; type: string; file?: File };
 
@@ -51,6 +57,8 @@ export const medicineApi = {
   get: (id: string) => api<{ data: MedicineOrder }>('GET', `/app/medicine/orders/${id}`).then((r) => r.data),
   respondToQuote: (id: string, accept: boolean) => api<{ data: MedicineOrder }>('POST', `/app/medicine/orders/${id}/quote`, { accept }).then((r) => r.data),
   cancel: (id: string, reason = '') => api<{ data: MedicineOrder }>('POST', `/app/medicine/orders/${id}/cancel`, { reason }).then((r) => r.data),
+  availability: (address: { city?: string; pincode?: string; location?: LatLng }, items?: string[]) =>
+    api<{ data: Availability }>('POST', '/app/medicine/availability', { address: { city: address.city || '', pincode: address.pincode || '', location: address.location }, items }).then((r) => r.data),
   retry: (id: string) => api<{ data: MedicineOrder }>('POST', `/app/medicine/orders/${id}/retry`).then((r) => r.data),
 
   /** Uploads the prescription photo (private: only you, the pharmacy on your order and Lifeline staff can see it). */

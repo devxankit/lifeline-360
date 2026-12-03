@@ -60,6 +60,16 @@ export default function MedicineOrderDetail({ id, onClose, onChanged }) {
             {o.payment?.status ? <Badge tone={o.payment.status === 'paid' ? 'green' : 'amber'}>{o.payment.status === 'paid' ? `Paid (${o.payment.method})` : 'Payment due'}</Badge> : null}
           </div>
           <Alert>{error}</Alert>
+          {o.status === 'no_vendor' && o.noVendorReason ? (
+            <Alert>
+              {{
+                no_open_store: 'No pharmacy was open when this order came in.',
+                out_of_range: 'No open pharmacy delivers to this address (outside every store’s delivery radius).',
+                not_stocked: 'Pharmacies reach this address, but none has these medicines in stock.',
+                all_declined: 'Every nearby pharmacy that has these medicines declined or didn’t answer in time.',
+              }[o.noVendorReason] || 'No pharmacy could take this order.'}
+            </Alert>
+          ) : null}
           {o.cancelReason ? <Alert>{`Cancelled by ${o.cancelledBy || 'someone'}: ${o.cancelReason}`}</Alert> : null}
 
           <div className="grid gap-4 sm:grid-cols-2">

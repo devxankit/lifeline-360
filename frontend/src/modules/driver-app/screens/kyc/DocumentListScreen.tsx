@@ -1,9 +1,10 @@
 import React, { useCallback, useState } from 'react';
 import { View, ScrollView, Pressable, RefreshControl } from '@/modules/app-kit/rn';
 import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
-import { useFocusEffect, useNavigation } from '@/modules/app-kit/navigation';
+import { useFocusEffect, useNavigation, useRoute } from '@/modules/app-kit/navigation';
 import { FileText } from 'lucide-react';
 import { AppBar, Button, Badge } from '../../components/ui';
+import RegistrationNote from '../../components/RegistrationNote';
 import T from '../../components/T';
 import { colors, radius } from '../../theme';
 import { useDriverStore } from '../../store/DriverStore';
@@ -20,6 +21,7 @@ const BADGE: Record<DocState, { label: string; variant: 'neutral' | 'success' | 
 export default function DocumentListScreen() {
   const { bottom: safeBottom } = useSafeAreaInsets();
   const nav = useNavigation<any>();
+  const route = useRoute<any>();
   const { kyc, refreshKyc, submitKyc } = useDriverStore();
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -55,6 +57,7 @@ export default function DocumentListScreen() {
       <ScrollView
         contentContainerStyle={{ padding: 16, paddingBottom: safeBottom + 24 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await refreshKyc(); setRefreshing(false); }} />}>
+        {kyc?.partner.status === 'draft' ? <RegistrationNote step={3} resumed={route.params?.resumed} /> : null}
         <T w="extrabold" size={20} style={{ marginBottom: 4 }}>
           Mandatory Fleet Documents
         </T>

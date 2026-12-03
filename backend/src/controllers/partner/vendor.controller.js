@@ -10,7 +10,7 @@ import { escapeRegex } from '../../utils/pagination.js'
 
 /** Vendor endpoints need an approved pharmacy. */
 async function vendor(req, { approved = true } = {}) {
-  if (!req.user.roles.includes('vendor')) throw new ApiError(403, 'Pharmacies only', { code: 'NOT_VENDOR' })
+  if (req.user.role !== 'vendor') throw new ApiError(403, 'Pharmacies only', { code: 'NOT_VENDOR' })
   const p = await Partner.findOne({ user: req.user._id, role: 'vendor' })
   if (!p) throw new ApiError(403, 'Finish signing up first', { code: 'NOT_VENDOR' })
   if (approved && p.status !== 'approved') throw new ApiError(403, 'Your pharmacy must be verified first', { code: 'NOT_APPROVED' })

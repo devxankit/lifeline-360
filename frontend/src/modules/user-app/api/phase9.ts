@@ -37,7 +37,8 @@ export type LabBooking = {
 };
 
 export const labApi = {
-  slots: (date: string) => api<{ data: { id: string; label: string; left: number }[] }>('GET', `/app/lab/slots?date=${date}`).then((r) => r.data),
+  /** `lab` = the tests' labId (a registered lab has its own capacity per slot). */
+  slots: (date: string, lab = '') => api<{ data: { id: string; label: string; left: number }[] }>('GET', `/app/lab/slots?date=${date}${lab ? `&lab=${lab}` : ''}`).then((r) => r.data),
   price: (items: string[]) => api<{ data: { totals: LabTotals } }>('POST', '/app/lab/price', { items }).then((r) => r.data.totals),
   create: (body: { items: string[]; slotDate: string; slot: string; patient: Patient; address: Address; paymentMethod: 'online' | 'cash' }) =>
     api<{ data: LabBooking }>('POST', '/app/lab/bookings', body).then((r) => r.data),
@@ -113,8 +114,12 @@ export type BloodRequest = {
   patient: string;
   hospital: string;
   reservedUntil?: string;
+  /** Shown at the bank's counter to collect the reserved units (accepted requests only). */
+  collectCode?: string;
   bankNote: string;
   cancelReason?: string;
+  timeline?: { status: string; at: string; by?: string; note?: string }[];
+  createdAt?: string;
 };
 
 export const bloodApi = {

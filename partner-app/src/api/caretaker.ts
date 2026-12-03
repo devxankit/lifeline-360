@@ -90,13 +90,19 @@ export function bookingFromServer(b: ServerBooking): Booking & { location?: LatL
   };
 }
 
-export type CaretakerState = { available: boolean; schedule: Partial<WeeklySchedule>; leaveDates: string[]; services: string[]; rating: number | null; reviews: number };
+export type CaretakerState = { available: boolean; schedule: Partial<WeeklySchedule>; leaveDates: string[]; services: string[]; catalog?: CatalogService[]; rating: number | null; reviews: number };
+/** A nursing service from the admin catalogue (code, name, first package). */
+export type CatalogService = { id: string; name: string; unit: string; rate: number };
 
 const one = (r: { data: ServerBooking }) => bookingFromServer(r.data);
 
 export const caretakerApi = {
   state: () => api<{ data: CaretakerState }>('GET', '/partner/caretaker/state').then((r) => r.data),
-  setAvailable: (available: boolean) => api<{ data: { available: boolean } }>('POST', '/partner/caretaker/available', { available }).then((r) => r.data),
+  /** Going online also sends a GPS fix, so the server can match nearby bookings by distance. */
+  setAvailable: async (available: boolean) => {
+    const location = available ? await currentLocation() : null;
+    return api<{ data: { available: boolean } }>('POST', '/partner/caretaker/available', { available, ...(location ? { location } : {}) }).then((r) => r.data);
+  },
   setAvailability: (body: { schedule?: WeeklySchedule; leaveDates?: string[]; services?: string[] }) => api('PUT', '/partner/caretaker/availability', body),
   bookings: () => api<{ data: ServerBooking[] }>('GET', '/partner/caretaker/bookings').then((r) => r.data.map(bookingFromServer)),
   accept: (id: string) => api<{ data: ServerBooking }>('POST', `/partner/caretaker/bookings/${id}/accept`).then(one),
@@ -112,7 +118,7 @@ export async function currentLocation(): Promise<LatLng | null> {
   if (Platform.OS === 'android') {
     const ok = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION, {
       title: 'Use your location?',
-      message: 'To confirm you have reached the patient’s address. Your location is only checked when you check in.',
+      message: 'To send you bookings near you and to confirm you have reached the patient’s address.',
       buttonPositive: 'Allow',
     });
     if (ok !== PermissionsAndroid.RESULTS.GRANTED) return null;

@@ -11,6 +11,8 @@ const refreshTokenSchema = new mongoose.Schema(
     subject: { type: mongoose.Schema.Types.ObjectId, required: true },
     /** Which app the user signed in from: user | driver | partner | admin. */
     app: { type: String, required: true },
+    /** App users: which login collection the subject lives in (customer | driver | vendor | caretaker | lab | blood_bank). */
+    account: { type: String, default: '' },
     tokenHash: { type: String, required: true, unique: true },
     family: { type: String, required: true },
     expiresAt: { type: Date, required: true },

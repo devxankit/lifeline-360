@@ -14,10 +14,16 @@ export async function state(req, res) {
   if (presence?.busyWith) {
     const b = await AmbulanceBooking.findById(presence.busyWith)
     if (b?.status === 'searching' && String(b.offer?.driver) === String(req.user._id)) {
-      const km = distanceKm(presence.location, b.pickup?.location)
-      offer = { ...bookingOut(b, 'driver'), offer: { expiresAt: b.offer.expiresAt, seconds: Math.max(0, Math.round((b.offer.expiresAt - Date.now()) / 1000)), distanceToPickupKm: km == null ? null : Math.round(km * 10) / 10, etaMinutes: etaMinutes(km) } }
+      // Road figures saved when the offer went out; straight line for older offers.
+      const mine = [...(b.offers || [])].reverse().find((o) => String(o.driver) === String(req.user._id))
+      const km = mine?.distanceKm ?? distanceKm(presence.location, b.pickup?.location)
+      const eta = mine?.etaMinutes ?? etaMinutes(km)
+      offer = { ...bookingOut(b, 'driver'), offer: { expiresAt: b.offer.expiresAt, seconds: Math.max(0, Math.round((b.offer.expiresAt - Date.now()) / 1000)), distanceToPickupKm: km == null ? null : Math.round(km * 10) / 10, etaMinutes: eta } }
     } else if (b && String(b.driver) === String(req.user._id) && ['accepted', 'arrived', 'on_board', 'reached'].includes(b.status)) {
       trip = bookingOut(b, 'driver')
+    } else {
+      // Recover from any orphaned busyWith lock so the driver can receive offers again.
+      await DriverPresence.updateOne({ _id: presence._id, busyWith: presence.busyWith }, { busyWith: null })
     }
   }
   res.json({ success: true, data: { presence: presenceOut(presence), offer, trip } })

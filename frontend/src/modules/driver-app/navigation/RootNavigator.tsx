@@ -1,12 +1,12 @@
 import React from 'react';
-import { Pressable, StatusBar, View } from '@/modules/app-kit/rn';
+import { StatusBar } from '@/modules/app-kit/rn';
+import LumaBar from '@/components/ui/futuristic-nav';
 import { DefaultTheme, NavigationContainer, createNavigationContainerRef } from '@/modules/app-kit/navigation';
 import { useDriverStore } from '../store/DriverStore';
 import { createNativeStackNavigator } from '@/modules/app-kit/navigation';
 import { BottomTabBarProps, createBottomTabNavigator } from '@/modules/app-kit/navigation';
 import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
-import { House, Ambulance, CreditCard, User } from 'lucide-react';
-import T from '../components/T';
+import { House, Ambulance, Wallet, User } from 'lucide-react';
 import { colors } from '../theme';
 
 // Auth screens
@@ -64,61 +64,35 @@ const Tab = createBottomTabNavigator();
 const TABS = [
   { name: 'Home', label: 'Home', Icon: House, component: HomeScreen },
   { name: 'Trips', label: 'Trips', Icon: Ambulance, component: TripsListScreen },
-  { name: 'Earnings', label: 'Earnings', Icon: CreditCard, component: EarningsScreen },
+  { name: 'Earnings', label: 'Wallet', Icon: Wallet, component: EarningsScreen },
   { name: 'Profile', label: 'Profile', Icon: User, component: ProfileScreen },
 ];
 
+/** Web: glassy floating pill (LumaBar) with a glow behind the active tab. Same tabs and behaviour as the app. */
 function TabBar({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   return (
-    <View
-      style={{
-        flexDirection: 'row',
-        backgroundColor: colors.white,
-        borderTopWidth: 1,
-        borderTopColor: colors.line,
-        paddingBottom: Math.max(insets.bottom, 8),
-        paddingTop: 8,
-      }}>
-      {state.routes.map((r, i) => {
+    <LumaBar
+      placement="inline"
+      ariaLabel="Driver console"
+      active={state.index}
+      bottomInset={insets.bottom}
+      glowFrom="#10B981"
+      glowTo="#0F8B83"
+      activeColor="#0F8B83"
+      inactiveColor="#64748B"
+      hoverColor="#0F8B83"
+      items={state.routes.map((r, i) => {
         const tab = TABS.find((t) => t.name === r.name)!;
         const focused = state.index === i;
-        return (
-          <Pressable
-            key={r.key}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: focused }}
-            accessibilityLabel={tab.label}
-            onPress={() => {
-              const e = navigation.emit({ type: 'tabPress', target: r.key, canPreventDefault: true });
-              if (!focused && !e.defaultPrevented) navigation.navigate(r.name);
-            }}
-            style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: 2 }}>
-            {focused ? (
-              <View
-                style={{
-                  position: 'absolute',
-                  top: -9,
-                  width: 28,
-                  height: 3,
-                  borderBottomLeftRadius: 3,
-                  borderBottomRightRadius: 3,
-                  backgroundColor: colors.teal,
-                }}
-              />
-            ) : null}
-            <tab.Icon
-              size={22}
-              color={focused ? colors.teal : colors.muted}
-              strokeWidth={focused ? 2.2 : 1.8}
-            />
-            <T w={focused ? 'bold' : 'semibold'} size={11} color={focused ? colors.teal : colors.muted}>
-              {tab.label}
-            </T>
-          </Pressable>
-        );
+        return { key: r.key, label: tab.label, icon: <tab.Icon size={22} strokeWidth={focused ? 2.2 : 1.8} /> };
       })}
-    </View>
+      onSelect={(i) => {
+        const r = state.routes[i];
+        const e = navigation.emit({ type: 'tabPress', target: r.key, canPreventDefault: true });
+        if (state.index !== i && !e.defaultPrevented) navigation.navigate(r.name);
+      }}
+    />
   );
 }
 
@@ -150,9 +124,23 @@ const theme = {
   },
 };
 
+const PUBLIC_DRIVER_ROUTES = new Set(['Splash', 'PhoneLogin', 'OtpVerification']);
+function DriverAuthWatcher() {
+  const { hydrated, session } = useDriverStore();
+  React.useEffect(() => {
+    if (!hydrated || session.isLoggedIn || !navigationRef.isReady()) return;
+    const current = navigationRef.getCurrentRoute()?.name;
+    if (current && !PUBLIC_DRIVER_ROUTES.has(current)) {
+      navigationRef.reset({ index: 0, routes: [{ name: 'PhoneLogin' }] });
+    }
+  }, [hydrated, session.isLoggedIn]);
+  return null;
+}
+
 export default function RootNavigator() {
   return (
     <NavigationContainer ref={navigationRef} theme={theme} onReady={syncStatusBar} onStateChange={syncStatusBar} linking={LINKING}>
+      <DriverAuthWatcher />
       <RequestWatcher />
       <Stack.Navigator
         screenOptions={{ headerShown: false, animation: 'slide_from_right' }}

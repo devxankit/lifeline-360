@@ -4,6 +4,7 @@ import {
   Image,
   ImageSourcePropType,
   Pressable,
+  ScrollView,
   StyleProp,
   StyleSheet,
   Switch,
@@ -14,7 +15,7 @@ import {
 } from '@/modules/app-kit/rn';
 import { useNavigation } from '@/modules/app-kit/navigation';
 import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
-import { ArrowLeft, Check, ChevronRight, Star } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, Search, Star } from 'lucide-react';
 import T from './T';
 import { colors, radius, service, ServiceKey, shadow } from '../theme';
 
@@ -117,17 +118,19 @@ export function AppBar({
         borderBottomWidth: border && !transparent ? 1 : 0,
         borderBottomColor: colors.line,
       }}>
-      <View style={{ height: 56, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4 }}>
+      <View style={{ height: 60, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 2 }}>
         {back ? (
           <IconButton label="Back" onPress={back}>
-            <ArrowLeft size={22} color={colors.ink} />
+            <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: transparent ? colors.white : colors.surface2, alignItems: 'center', justifyContent: 'center', ...(transparent ? shadow.raised : null) }}>
+              <ArrowLeft size={20} color={colors.ink} />
+            </View>
           </IconButton>
         ) : (
           <View style={{ width: 12 }} />
         )}
         <View style={{ flex: 1, paddingRight: 8 }}>
           {title ? (
-            <T w="bold" size={17} numberOfLines={1}>
+            <T w="extrabold" size={18} numberOfLines={1}>
               {title}
             </T>
           ) : null}
@@ -178,6 +181,7 @@ export function Section({
   children,
   style,
   padded = true,
+  card,
 }: {
   title?: string;
   action?: string;
@@ -185,19 +189,25 @@ export function Section({
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
   padded?: boolean;
+  /** Floating rounded card (inset from the screen edge) instead of a full-width band. */
+  card?: boolean;
 }) {
+  const cardStyle: ViewStyle | null = card
+    ? { marginHorizontal: 16, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, paddingVertical: 6, ...shadow.card }
+    : null;
   return (
-    <View style={[{ backgroundColor: colors.white, paddingVertical: 16, paddingHorizontal: padded ? 16 : 0 }, style]}>
+    <View style={[{ backgroundColor: colors.white, paddingVertical: 16, paddingHorizontal: padded ? 16 : 0 }, cardStyle, style]}>
       {title ? (
         <View
           style={{
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'space-between',
-            marginBottom: 12,
+            marginBottom: card ? 4 : 12,
+            marginTop: card ? 10 : 0,
             paddingHorizontal: padded ? 0 : 16,
           }}>
-          <T w="bold" size={16}>
+          <T w="bold" size={card ? 12 : 16} color={card ? colors.muted : colors.ink} style={card ? { letterSpacing: 0.8, textTransform: 'uppercase' } : undefined}>
             {title}
           </T>
           {action ? (
@@ -215,7 +225,7 @@ export function Section({
 }
 
 export function Card({ children, style, onPress }: { children: React.ReactNode; style?: StyleProp<ViewStyle>; onPress?: () => void }) {
-  const base: ViewStyle = { backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 14 };
+  const base: ViewStyle = { backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 14, ...shadow.card };
   if (!onPress) return <View style={[base, style]}>{children}</View>;
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [base, style, pressed && { opacity: 0.85 }]}>
@@ -263,15 +273,15 @@ export function ListRow({
         gap: 12,
         paddingVertical: 14,
         borderBottomWidth: last ? 0 : 1,
-        borderBottomColor: '#EEF0EF',
+        borderBottomColor: '#EEF2F6',
         opacity: pressed ? 0.6 : 1,
       })}>
       {icon ? (
         <View
           style={{
-            width: 36,
-            height: 36,
-            borderRadius: 10,
+            width: 38,
+            height: 38,
+            borderRadius: 12,
             backgroundColor: iconBg ?? colors.tealTint,
             alignItems: 'center',
             justifyContent: 'center',
@@ -329,12 +339,12 @@ export function Chip({
       accessibilityState={{ selected: !!active }}
       style={[
         {
-          height: 34,
-          paddingHorizontal: 13,
+          height: 36,
+          paddingHorizontal: 14,
           borderRadius: radius.pill,
           borderWidth: 1,
-          borderColor: active ? colors.teal : colors.lineStrong,
-          backgroundColor: active ? colors.tealTint : colors.white,
+          borderColor: active ? colors.teal : colors.line,
+          backgroundColor: active ? colors.teal : colors.white,
           flexDirection: 'row',
           alignItems: 'center',
           gap: 6,
@@ -342,10 +352,98 @@ export function Chip({
         style,
       ]}>
       {icon}
-      <T w={active ? 'bold' : 'semibold'} size={12.5} color={active ? colors.tealDark : colors.ink}>
+      <T w={active ? 'bold' : 'semibold'} size={12.5} color={active ? colors.white : colors.ink2}>
         {label}
       </T>
     </Pressable>
+  );
+}
+
+/** Horizontally scrolling row of chips (categories, filters). */
+export function ChipRow({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[{ paddingHorizontal: 16, paddingVertical: 10, gap: 8 }, style]}>
+      {children}
+    </ScrollView>
+  );
+}
+
+/** Section title with an optional link on the right (“See all”). */
+export function SectionHeader({ title, action, onAction, style }: { title: string; action?: string; onAction?: () => void; style?: StyleProp<ViewStyle> }) {
+  return (
+    <View style={[{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, style]}>
+      <T w="extrabold" size={16}>
+        {title}
+      </T>
+      {action ? (
+        <Pressable onPress={onAction} hitSlop={8}>
+          <T w="bold" size={13} color={colors.teal}>
+            {action}
+          </T>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * Rounded white search field. Pass `onPress` for a tap target that opens a
+ * search screen, or `value`/`onChangeText` for an inline input.
+ */
+export function SearchBox({
+  placeholder,
+  value,
+  onChangeText,
+  onPress,
+  right,
+  style,
+}: {
+  placeholder: string;
+  value?: string;
+  onChangeText?: (v: string) => void;
+  onPress?: () => void;
+  right?: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const box: ViewStyle = {
+    height: 50,
+    borderRadius: radius.md,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.line,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 14,
+    paddingRight: right ? 6 : 14,
+    gap: 10,
+    ...shadow.card,
+  };
+  const inner = (
+    <>
+      <Search size={19} color={colors.muted} />
+      {onPress ? (
+        <T size={14} color={colors.faint} style={{ flex: 1 }} numberOfLines={1}>
+          {placeholder}
+        </T>
+      ) : (
+        <TextInput
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor={colors.faint}
+          accessibilityLabel={placeholder}
+          style={{ flex: 1, fontFamily: 'PlusJakartaSans-Medium', fontSize: 14, color: colors.ink }}
+        />
+      )}
+      {right}
+    </>
+  );
+  return onPress ? (
+    <Pressable onPress={onPress} accessibilityRole="search" style={[box, style]}>
+      {inner}
+    </Pressable>
+  ) : (
+    <View style={[box, style]}>{inner}</View>
   );
 }
 

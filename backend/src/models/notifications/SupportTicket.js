@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import { APP_ROLES, refByRoleField } from '../auth/accounts.js'
 
 const { Schema, model } = mongoose
 
@@ -9,8 +10,10 @@ export const TICKET_CATEGORIES = ['booking', 'payment', 'account', 'safety', 'pa
 const ticketSchema = new Schema(
   {
     code: { type: String, required: true, unique: true }, // LL-T-12345
-    user: { type: Schema.Types.ObjectId, ref: 'User', required: true },
-    app: { type: String, enum: ['user', 'driver', 'partner'], required: true },
+    // The login account that opened it, in the collection named by `account`.
+    user: { type: Schema.Types.ObjectId, ref: refByRoleField('account'), required: true },
+    account: { type: String, enum: APP_ROLES, default: 'customer' },
+    app: { type: String, enum: ['user', 'driver', 'partner', 'bloodbank', 'lab'], required: true },
     category: { type: String, enum: TICKET_CATEGORIES, default: 'other' },
     subject: { type: String, required: true },
     booking: { service: String, id: String, code: String },

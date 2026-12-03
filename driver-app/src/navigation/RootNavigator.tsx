@@ -143,9 +143,23 @@ const theme = {
   },
 };
 
+const PUBLIC_DRIVER_ROUTES = new Set(['Splash', 'PhoneLogin', 'OtpVerification']);
+function DriverAuthWatcher() {
+  const { hydrated, session } = useDriverStore();
+  React.useEffect(() => {
+    if (!hydrated || session.isLoggedIn || !navigationRef.isReady()) return;
+    const current = navigationRef.getCurrentRoute()?.name;
+    if (current && !PUBLIC_DRIVER_ROUTES.has(current)) {
+      navigationRef.reset({ index: 0, routes: [{ name: 'PhoneLogin' }] });
+    }
+  }, [hydrated, session.isLoggedIn]);
+  return null;
+}
+
 export default function RootNavigator() {
   return (
     <NavigationContainer ref={navigationRef} theme={theme} onReady={syncStatusBar} onStateChange={syncStatusBar}>
+      <DriverAuthWatcher />
       <RequestWatcher />
       <Stack.Navigator
         screenOptions={{ headerShown: false, animation: 'slide_from_right' }}

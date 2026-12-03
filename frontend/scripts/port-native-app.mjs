@@ -2,7 +2,7 @@
  * Copies screens from a mobile app into its web version.
  *
  *   node scripts/port-native-app.mjs user-app                      # every file
- *   node scripts/port-native-app.mjs driver-app screens/home/HomeScreen.tsx
+ *   node scripts/port-native-app.mjs driver-app screens/trips/TripsListScreen.tsx
  *
  * Reads ../<app>/src (never changes it) and writes src/modules/<app>/ with LF
  * line endings, imports pointed at the web kit (src/modules/app-kit) and
@@ -14,8 +14,15 @@
  *   api/client.ts            per-app SESSION_KEY
  *   api/medicine.ts          (user) prescription upload sends the browser File
  *   api/partner.ts           (driver, partner) document upload sends the browser File
- *   navigation/RootNavigator.tsx   LINKING (URL prefix) and TAB_GROUPS
+ *   navigation/RootNavigator.tsx   LINKING (URL prefix), TAB_GROUPS and the LumaBar tab bar
+ *   screens/home/HomeScreen.tsx    (driver) enhanced web dashboard (+ DashboardParts.tsx)
+ *   user-app: theme/index.ts, components/ui.tsx and screens/{home,doctor,medicine,
+ *     membership,ambulance,profile}.tsx   web UI redesign (same logic, new presentation)
  *   index.tsx                web entry (does not exist in the mobile app)
+ *
+ * Web-only files (not in the mobile app, never overwritten) that mirror a mobile
+ * screen and need changes ported by hand:
+ *   partner-app screens/caretaker/DashboardScreens.tsx   CaretakerTodayScreen + EarningsScreen (caretaker)
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -38,6 +45,23 @@ const WEB_EDITED = new Set([
   'api/medicine.ts',
   'api/partner.ts',
   'navigation/RootNavigator.tsx',
+  'screens/home/HomeScreen.tsx',
+  // user-app web redesign (app-scoped: driver/partner have files at the same paths)
+  'user-app:theme/index.ts',
+  'user-app:components/ui.tsx',
+  'user-app:screens/home.tsx',
+  'user-app:screens/doctor.tsx',
+  'user-app:screens/medicine.tsx',
+  'user-app:screens/membership.tsx',
+  'user-app:screens/ambulance.tsx',
+  'user-app:screens/profile.tsx',
+  // web blood flow: bank → group → availability → request → response → confirmation (Blood Bank panel era)
+  'user-app:screens/blood.tsx',
+  // Laboratory panel era: tests carry their lab (labId/labName), one lab per booking, per-lab slots
+  'user-app:screens/lab.tsx',
+  'user-app:api/catalog.ts',
+  'user-app:api/phase9.ts',
+  'user-app:data/catalog.ts',
 ])
 
 const MAP = {
@@ -53,6 +77,7 @@ const MAP = {
   '@react-native-community/geolocation': '@/modules/app-kit/native/geolocation',
   '@sayem314/react-native-keep-awake': '@/modules/app-kit/native/keep-awake',
   'react-native-razorpay': '@/modules/app-kit/native/razorpay',
+  'react-native-maps': '@/modules/app-kit/native/maps',
 }
 
 function walk(dir, out = []) {
@@ -100,7 +125,7 @@ const skipped = []
 for (const file of files) {
   const rel = path.relative(src, file).split(path.sep).join('/')
   if (rel.startsWith('types/')) continue // native module typings
-  if (!only.length && WEB_EDITED.has(rel)) {
+  if (!only.length && (WEB_EDITED.has(rel) || WEB_EDITED.has(`${app}:${rel}`))) {
     skipped.push(rel)
     continue
   }

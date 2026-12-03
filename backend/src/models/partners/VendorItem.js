@@ -6,7 +6,7 @@ import mongoose from 'mongoose'
  */
 const vendorItemSchema = new mongoose.Schema(
   {
-    vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'VendorAccount', required: true },
     medicine: { type: String, required: true }, // Medicine.code
     price: { type: Number, required: true, min: 0 }, // selling price, never above MRP
     stock: { type: Number, default: 0, min: 0 },

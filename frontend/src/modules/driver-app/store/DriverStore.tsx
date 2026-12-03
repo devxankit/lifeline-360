@@ -1,10 +1,10 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Alert } from '@/modules/app-kit/rn';
 import AsyncStorage from '@/modules/app-kit/native/async-storage';
 import { authApi, localPhone } from '../api/auth';
 import { loadSession, setSessionExpiredHandler } from '../api/client';
 import { isoToDmy, partnerApi, type PartnerState } from '../api/partner';
-import { connectLive, disconnectLive, driverApi, startLocation, stopLocation, STAGE_FOR_STATUS, toEmergencyRequest, toTripRecord, type ServerTrip } from '../api/dispatch';
+import { connectLive, disconnectLive, driverApi, onOwnLocation, startLocation, stopLocation, STAGE_FOR_STATUS, toEmergencyRequest, toTripRecord, type OwnPosition, type ServerTrip, type TripProgress } from '../api/dispatch';
 import { errorText } from '../api/partner';
 import {
   DriverProfile,
@@ -64,11 +64,21 @@ export function fareBreakdown(fare: number) {
 interface ActiveTripState {
   stage: TripStage;
   request: EmergencyRequest | null;
+  /** Share of the current leg driven (0–1), from the server's live-route ETA. */
   progress: number;
   paymentCollected: boolean;
   patientRating: number;
   startedAt?: number;
+  /** The driver's own GPS position, for the trip map. */
+  me?: OwnPosition | null;
+  /** Server ETA / distance left to the current target (road route). */
+  etaMinutes?: number | null;
+  kmLeft?: number | null;
 }
+
+/** Share of the leg done, from the km left on the live route. */
+const legProgress = (kmLeft: number | null | undefined, legKm: number | null | undefined) =>
+  kmLeft != null && legKm ? Math.max(0, Math.min(1, 1 - kmLeft / legKm)) : 0;
 
 interface DriverSession {
   phone: string;
@@ -104,7 +114,7 @@ interface DriverStoreContextType {
     acceptanceRate: number;
   };
   loginPhone: (phone: string) => void;
-  verifyOtp: (phone: string, otp: string) => Promise<{ isOnboarded: boolean; kycStatus: 'pending' | 'approved' }>;
+  verifyOtp: (phone: string, otp: string) => Promise<{ isOnboarded: boolean; kycStatus: 'pending' | 'approved'; state: PartnerState }>;
   updateProfile: (details: Partial<DriverProfile>) => void;
   /** Server-side onboarding state (Phase 4): profile, document checklist, review status. */
   kyc: PartnerState | null;
@@ -116,10 +126,10 @@ interface DriverStoreContextType {
   submitKyc: () => Promise<void>;
   /** Goes online/offline on the server (and starts/stops GPS). */
   toggleOnline: () => Promise<void>;
-  acceptRequest: () => Promise<void>;
+  acceptRequest: () => Promise<boolean>;
   declineRequest: (reason?: string) => void;
   advanceTripStage: () => Promise<void>;
-  completeTrip: (cashCollected: boolean, rating: number) => Promise<void>;
+  completeTrip: (cashCollected: boolean, rating: number) => Promise<boolean>;
   /** Re-reads online status, any offer and the active trip from the server. */
   syncDispatch: () => Promise<void>;
   logout: () => void;
@@ -146,6 +156,8 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
   const [trips, setTrips] = useState<TripRecord[]>(SAMPLE_PAST_TRIPS);
   const [transactions, setTransactions] = useState<TransactionRecord[]>(SAMPLE_TRANSACTIONS);
   const [, setTick] = useState(0);
+  /** A swipe is being sent: a poll answered just before it must not put the old step back. */
+  const advancing = useRef(false);
   const isOnline = shift.onlineSince != null;
 
   // Load once; nothing is saved until this finishes, so defaults never overwrite stored data.
@@ -167,10 +179,13 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
       .finally(() => setHydrated(true));
   }, []);
 
+  // Saved without the live GPS/ETA fields, so a position fix every few seconds doesn't rewrite storage.
+  const { me: _me, etaMinutes: _eta, kmLeft: _km, ...savedTrip } = activeTrip;
+  const savedTripKey = JSON.stringify(savedTrip);
   useEffect(() => {
     if (!hydrated) return;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ session, profile, documents, trips, transactions, activeTrip, shift })).catch(() => {});
-  }, [hydrated, session, profile, documents, trips, transactions, activeTrip, shift]);
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ session, profile, documents, trips, transactions, activeTrip: JSON.parse(savedTripKey), shift })).catch(() => {});
+  }, [hydrated, session, profile, documents, trips, transactions, savedTripKey, shift]);
 
   // Refresh the online-hours figure every minute while online.
   useEffect(() => {
@@ -179,14 +194,12 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
     return () => clearInterval(t);
   }, [isOnline]);
 
-  // Simulated vehicle movement while driving to the pickup or the hospital.
+  // Own GPS position on the trip map while a trip is active.
+  const onTrip = activeTrip.stage !== 'IDLE';
   useEffect(() => {
-    if (activeTrip.stage !== 'TO_PICKUP' && activeTrip.stage !== 'TO_HOSPITAL') return;
-    const interval = setInterval(() => {
-      setActiveTrip((prev) => (prev.progress >= 1 ? prev : { ...prev, progress: Math.min(1, prev.progress + 0.08) }));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [activeTrip.stage]);
+    if (!onTrip) return;
+    return onOwnLocation((me) => setActiveTrip((prev) => (prev.stage === 'IDLE' ? prev : { ...prev, me })));
+  }, [onTrip]);
 
   /** Server trip → the active-trip state the trip screens render. */
   const showTrip = useCallback((t: ServerTrip | null) => {
@@ -195,13 +208,22 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
       return;
     }
     const stage = STAGE_FOR_STATUS[t.status as keyof typeof STAGE_FOR_STATUS];
-    setActiveTrip((prev) => ({
-      ...IDLE_TRIP,
-      stage,
-      request: toEmergencyRequest(t),
-      progress: prev.request?.id === t.id && prev.stage === stage ? prev.progress : stage === 'REACHED' || stage === 'ARRIVED' ? 1 : 0.1,
-      startedAt: prev.request?.id === t.id ? prev.startedAt : Date.now(),
-    }));
+    const request = toEmergencyRequest(t);
+    setActiveTrip((prev) => {
+      const same = prev.request?.id === t.id;
+      const etaMinutes = t.eta?.minutes ?? (same && prev.stage === stage ? prev.etaMinutes : null);
+      const kmLeft = t.eta?.distanceKm ?? (same && prev.stage === stage ? prev.kmLeft : null);
+      return {
+        ...IDLE_TRIP,
+        stage,
+        request,
+        progress: stage === 'REACHED' || stage === 'ARRIVED' ? 1 : legProgress(kmLeft, request.liveRoute?.distanceKm),
+        startedAt: same ? prev.startedAt : Date.now(),
+        me: prev.me,
+        etaMinutes,
+        kmLeft,
+      };
+    });
   }, []);
 
   const loadTrips = useCallback(() => {
@@ -219,7 +241,7 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
         return base;
       });
       setIncomingRequest(s.offer ? toEmergencyRequest(s.offer) : null);
-      showTrip(s.trip);
+      if (!advancing.current) showTrip(s.trip);
       if (s.presence.online || s.trip) startLocation();
     } catch {
       // Offline or not approved yet — keep what we have.
@@ -242,6 +264,16 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
         setIncomingRequest(null);
         showTrip(t);
       },
+      'trip:update': (t: ServerTrip) => {
+        showTrip(t);
+      },
+      // ETA along the road route after each GPS fix.
+      'trip:progress': (p: TripProgress) =>
+        setActiveTrip((prev) =>
+          prev.request?.id !== String(p.id)
+            ? prev
+            : { ...prev, etaMinutes: p.etaMinutes, kmLeft: p.distanceKm, progress: legProgress(p.distanceKm, prev.request.liveRoute?.distanceKm) },
+        ),
       'trip:cancelled': (o: { id: string; reason?: string }) => {
         setActiveTrip((prev) => {
           if (prev.request?.id !== String(o.id)) return prev;
@@ -250,13 +282,24 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
         });
         loadTrips();
       },
+      notification: () => syncDispatch(),
     });
+    syncDispatch();
     loadTrips();
     return () => {
       disconnectLive();
       stopLocation();
     };
   }, [live, syncDispatch, showTrip, loadTrips]);
+
+  // Safety-net polling while online or mid-trip in case a socket message is missed.
+  useEffect(() => {
+    if (!live || (!isOnline && activeTrip.stage === 'IDLE')) return;
+    const t = setInterval(() => {
+      syncDispatch();
+    }, 5000);
+    return () => clearInterval(t);
+  }, [live, isOnline, activeTrip.stage, syncDispatch]);
 
   const todayTrips = trips.filter((t) => t.date.startsWith('Today'));
   const onlineMs = shift.bankedMs + (shift.onlineSince ? Date.now() - shift.onlineSince : 0);
@@ -328,7 +371,7 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
     // Where to go next comes from the server (KYC is reviewed in the admin panel).
     const state = await partnerApi.me();
     applyKyc(state);
-    return { isOnboarded: state.partner.status !== 'draft', kycStatus: state.partner.status === 'approved' ? ('approved' as const) : ('pending' as const) };
+    return { isOnboarded: state.partner.status !== 'draft', kycStatus: state.partner.status === 'approved' ? ('approved' as const) : ('pending' as const), state };
   };
 
   // Session revoked on the server (blocked, signed out everywhere).
@@ -365,17 +408,19 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
     }
   };
 
-  const acceptRequest = async () => {
-    if (!incomingRequest) return;
+  const acceptRequest = async (): Promise<boolean> => {
+    if (!incomingRequest) return false;
     const id = incomingRequest.id;
     try {
       const trip = await driverApi.accept(id);
       setIncomingRequest(null);
       showTrip(trip);
       setShift((s) => ({ ...s, accepted: s.accepted + 1 }));
+      return true;
     } catch (e) {
       setIncomingRequest(null);
       Alert.alert('Request no longer available', errorText(e));
+      return false;
     }
   };
 
@@ -389,28 +434,40 @@ export function DriverStoreProvider({ children }: { children: React.ReactNode })
   const advanceTripStage = async () => {
     const id = activeTrip.request?.id;
     if (!id || activeTrip.stage === 'REACHED') return; // REACHED → COMPLETED goes through completeTrip
+    // Show the next step straight away; the server's answer confirms it, or puts the trip back.
+    const from = activeTrip.stage;
+    const to = nextStage(from);
+    setActiveTrip((prev) =>
+      prev.request?.id !== id ? prev : { ...prev, stage: to, progress: to === 'ARRIVED' || to === 'REACHED' ? 1 : 0.05, etaMinutes: null, kmLeft: null },
+    );
+    advancing.current = true;
     try {
-      showTrip(await driverApi.advance(id));
+      const trip = await driverApi.advance(id);
+      advancing.current = false;
+      showTrip(trip);
     } catch (e) {
+      advancing.current = false;
+      setActiveTrip((prev) => (prev.request?.id === id && prev.stage === to ? { ...prev, stage: from } : prev));
       Alert.alert('Could not update the trip', errorText(e));
       syncDispatch();
     }
   };
 
-  const completeTrip = async (cashCollected: boolean, rating: number) => {
+  const completeTrip = async (cashCollected: boolean, rating: number): Promise<boolean> => {
     const req = activeTrip.request;
-    if (!req) return;
+    if (!req) return false;
     let done: ServerTrip;
     try {
       done = await driverApi.advance(req.id, cashCollected);
     } catch (e) {
       Alert.alert('Could not close the trip', errorText(e));
-      return;
+      return false;
     }
     setTrips((prev) => [toTripRecord(done), ...prev.filter((t) => t.id !== done.id)]);
     // Earnings now live on the server ledger (Earnings screen reads /driver/earnings).
     setActiveTrip({ ...IDLE_TRIP, patientRating: rating });
     loadTrips();
+    return true;
   };
 
   const logout = () => {

@@ -5,6 +5,7 @@ import { useList } from '../../hooks/useList'
 import { DataTable, SearchBox } from '../../components/common/DataTable'
 import { Alert, Badge, Btn, Card, Field, Modal, PageHeader, Spinner, formatDateTime } from '../../components/common/ui'
 import CatalogTabsPage from '../catalog/CatalogTabsPage'
+import { PartnersPage } from '../partners/PartnerPages'
 
 const GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-']
 const BLOOD = { pending: ['Waiting for you', 'amber'], accepted: ['Reserved', 'blue'], declined: ['Declined', 'gray'], collected: ['Collected', 'green'], cancelled: ['Cancelled', 'gray'] }
@@ -13,26 +14,68 @@ const LAB = { agent_assigned: ['Collecting', 'gray'], sample_collected: ['Sample
 /** /admin/blood-banks — the bank's own panel for bank staff; the list of banks for Lifeline staff. */
 export function BloodBanksPage() {
   const { admin } = useAdminAuth()
+  const [view, setView] = useState('listings')
   if (admin?.scope?.kind === 'blood_bank') return <BloodBankPanel />
   return (
-    <CatalogTabsPage
-      title="Blood banks"
-      description="Partner blood banks and their stock. To give a bank its own login, add a staff member with the “Blood bank staff” role and choose the bank."
-      tabs={[{ key: 'blood-banks', label: 'Blood banks' }]}
-    />
+    <>
+      <div className="mb-4 inline-flex rounded-lg bg-ink-100 p-1" role="tablist" aria-label="Blood bank views">
+        {[
+          ['listings', 'Listings & stock'],
+          ['registrations', 'Registrations'],
+        ].map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => setView(key)} className={`h-8 rounded-md px-3 text-sm font-semibold ${view === key ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {view === 'registrations' ? (
+        <PartnersPage
+          role="blood_bank"
+          title="Blood bank registrations"
+          description="Blood banks that signed up on the Blood Bank panel (/blood-bank). Approve them from the KYC queue — approval publishes the bank to customers and it then manages its own stock and requests."
+        />
+      ) : (
+        <CatalogTabsPage
+          title="Blood banks"
+          description="Every blood bank customers can request from. Self-registered banks appear here once approved and keep their own stock up to date; others are managed by your team (Bookings → Blood)."
+          tabs={[{ key: 'blood-banks', label: 'Blood banks' }]}
+        />
+      )}
+    </>
   )
 }
 
 /** /admin/labs — the lab's own panel for lab staff; the list of labs for Lifeline staff. */
 export function LabsPage() {
   const { admin } = useAdminAuth()
+  const [view, setView] = useState('registrations')
   if (admin?.scope?.kind === 'lab') return <LabPanel />
   return (
-    <CatalogTabsPage
-      title="Laboratories"
-      description="Partner labs that process home-collected samples. Send a sample to a lab from Bookings → Lab. To give a lab its own login, add a staff member with the “Laboratory staff” role and choose the lab."
-      tabs={[{ key: 'labs', label: 'Laboratories' }]}
-    />
+    <>
+      <div className="mb-4 inline-flex rounded-lg bg-ink-100 p-1" role="tablist" aria-label="Laboratory views">
+        {[
+          ['registrations', 'Registered labs'],
+          ['processing', 'Sample-processing labs'],
+        ].map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => setView(key)} className={`h-8 rounded-md px-3 text-sm font-semibold ${view === key ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {view === 'registrations' ? (
+        <PartnersPage
+          role="lab"
+          title="Registered laboratories"
+          description="Labs that signed up on the Laboratory panel (/lab). Approve them from the KYC queue — they then list their own tests and packages, run home collection and upload reports. Suspending a lab hides its tests from customers."
+        />
+      ) : (
+        <CatalogTabsPage
+          title="Sample-processing labs"
+          description="Partner labs that process samples Lifeline 360 collects for its own catalogue tests. Send a sample to a lab from Bookings → Lab. To give one a login, add a staff member with the “Laboratory staff” role and choose the lab."
+          tabs={[{ key: 'labs', label: 'Laboratories' }]}
+        />
+      )}
+    </>
   )
 }
 

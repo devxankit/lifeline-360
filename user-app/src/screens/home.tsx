@@ -332,32 +332,35 @@ const OPEN_ROUTE: Record<string, string> = { medicine: 'OrderTracking', nursing:
 
 /** Server inbox → the phone's list (the badge on Home reads it). */
 export function useInboxSync() {
-  const { setNotices } = useStore();
+  const { user, setNotices } = useStore();
   return React.useCallback(
-    () =>
-      meApi
+    () => {
+      if (!user) return Promise.resolve();
+      return meApi
         .notifications()
         .then((r) =>
           setNotices(
             r.data.map((n) => ({ id: n.id, title: n.title, text: n.body, at: Date.parse(n.createdAt), read: n.read, service: SERVICE_KEYS.includes(n.service) ? (n.service as any) : undefined, ref: n.ref })),
           ),
         )
-        .catch(() => undefined),
-    [setNotices],
+        .catch(() => undefined);
+    },
+    [user, setNotices],
   );
 }
 
 export function NotificationsScreen({ navigation }: any) {
-  const { notices, markNoticesRead } = useStore();
+  const { user, notices, markNoticesRead } = useStore();
   const sync = useInboxSync();
   React.useEffect(() => {
+    if (!user) return;
     sync().then(() => {
       // Seen: mark read on the server, then locally after a moment so the dots are visible first.
       meApi.markRead().catch(() => undefined);
     });
     const t = setTimeout(markNoticesRead, 1500);
     return () => clearTimeout(t);
-  }, [markNoticesRead, sync]);
+  }, [user, markNoticesRead, sync]);
   const open = (n: (typeof notices)[number]) => {
     const route = n.ref && OPEN_ROUTE[n.ref.type];
     if (route && n.ref) navigation.navigate(route, { id: n.ref.id });

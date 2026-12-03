@@ -1,12 +1,12 @@
 import React from 'react';
-import { Pressable, View } from '@/modules/app-kit/rn';
-import { DefaultTheme, NavigationContainer } from '@/modules/app-kit/navigation';
+import { DefaultTheme, NavigationContainer, createNavigationContainerRef } from '@/modules/app-kit/navigation';
 import { createNativeStackNavigator } from '@/modules/app-kit/navigation';
 import { BottomTabBarProps, createBottomTabNavigator } from '@/modules/app-kit/navigation';
 import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
+import LumaBar from '@/components/ui/futuristic-nav';
 import { Activity, CalendarDays, CreditCard, House, User } from 'lucide-react';
-import T from '../components/T';
 import { colors } from '../theme';
+import { useStore } from '../store/AppStore';
 
 import { LoginScreen, OnboardingScreen, OtpScreen, ProfileSetupScreen, SplashScreen } from '../screens/auth';
 import { HomeScreen, NotificationsScreen, SearchScreen } from '../screens/home';
@@ -16,7 +16,7 @@ import { CartScreen, MedicineStoreScreen, OrderTrackingScreen, ProductDetailScre
 import { NursingHomeScreen, NursingServiceScreen, NursingTrackingScreen } from '../screens/nursing';
 import { AmbulanceBookScreen, AmbulanceSearchingScreen, AmbulanceTrackingScreen, TripCompleteScreen } from '../screens/ambulance';
 import { LabHomeScreen, LabScheduleScreen, LabTestDetailScreen, LabTrackingScreen, ReportViewScreen } from '../screens/lab';
-import { BloodBanksScreen, BloodRaiseScreen, BloodRequestScreen, BloodStatusScreen } from '../screens/blood';
+import { BloodAvailabilityScreen, BloodBanksScreen, BloodRaiseScreen, BloodRequestScreen, BloodStatusScreen } from '../screens/blood';
 import { MembershipPlansScreen, MembershipScreen } from '../screens/membership';
 import { BookingDetailScreen, BookingsScreen } from '../screens/bookings';
 import { HealthScreen } from '../screens/health';
@@ -36,34 +36,35 @@ const TABS = [
   { name: 'Profile', label: 'Profile', Icon: User, component: ProfileScreen },
 ];
 
-/** Flat tab bar from the canvas: hairline top border, teal marker on the active tab. */
+/** Web: glassy floating pill (LumaBar) with a glow behind the active tab. Same tabs and behaviour as the app. */
 function TabBar({ state, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   return (
-    <View style={{ flexDirection: 'row', backgroundColor: colors.white, borderTopWidth: 1, borderTopColor: '#E6EBE9', paddingBottom: Math.max(insets.bottom, 8), paddingTop: 8 }}>
-      {state.routes.map((r, i) => {
+    <LumaBar
+      placement="inline"
+      ariaLabel="Lifeline 360"
+      active={state.index}
+      bottomInset={insets.bottom}
+      glowFrom="#22DCEB"
+      glowTo={colors.teal}
+      activeColor={colors.teal}
+      inactiveColor={colors.muted}
+      hoverColor={colors.tealDark}
+      items={state.routes.map((r, i) => {
         const tab = TABS.find((t) => t.name === r.name)!;
         const focused = state.index === i;
-        return (
-          <Pressable
-            key={r.key}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: focused }}
-            accessibilityLabel={tab.label}
-            onPress={() => {
-              const e = navigation.emit({ type: 'tabPress', target: r.key, canPreventDefault: true });
-              if (!focused && !e.defaultPrevented) navigation.navigate(r.name);
-            }}
-            style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: 2 }}>
-            {focused ? <View style={{ position: 'absolute', top: -9, width: 28, height: 3, borderBottomLeftRadius: 3, borderBottomRightRadius: 3, backgroundColor: colors.teal }} /> : null}
-            <tab.Icon size={23} color={focused ? colors.teal : colors.muted} strokeWidth={focused ? 2.2 : 1.8} fill={focused && tab.name === 'Home' ? colors.teal : 'transparent'} />
-            <T w={focused ? 'bold' : 'semibold'} size={11} color={focused ? colors.teal : colors.muted}>
-              {tab.label}
-            </T>
-          </Pressable>
-        );
+        return {
+          key: r.key,
+          label: tab.label,
+          icon: <tab.Icon size={22} strokeWidth={focused ? 2.2 : 1.8} fill={focused && tab.name === 'Home' ? colors.teal : 'transparent'} />,
+        };
       })}
-    </View>
+      onSelect={(i) => {
+        const r = state.routes[i];
+        const e = navigation.emit({ type: 'tabPress', target: r.key, canPreventDefault: true });
+        if (state.index !== i && !e.defaultPrevented) navigation.navigate(r.name);
+      }}
+    />
   );
 }
 
@@ -87,10 +88,25 @@ const LINKING = {
 const TAB_GROUPS = { Main: TABS.map((t) => t.name) };
 
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: colors.bg, primary: colors.teal } };
+const userNavRef = createNavigationContainerRef<any>();
+const PUBLIC_USER_ROUTES = new Set(['Splash', 'Onboarding', 'Login', 'Otp']);
+
+function AuthWatcher() {
+  const { hydrated, user } = useStore();
+  React.useEffect(() => {
+    if (!hydrated || user || !userNavRef.isReady()) return;
+    const current = userNavRef.getCurrentRoute()?.name;
+    if (current && !PUBLIC_USER_ROUTES.has(current)) {
+      userNavRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+    }
+  }, [hydrated, user]);
+  return null;
+}
 
 export default function RootNavigator() {
   return (
-    <NavigationContainer theme={theme} linking={LINKING}>
+    <NavigationContainer ref={userNavRef} theme={theme} linking={LINKING}>
+      <AuthWatcher />
       <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }} initialRouteName="Splash" tabGroups={TAB_GROUPS}>
         <Stack.Screen name="Splash" component={SplashScreen} options={{ animation: 'fade' }} />
         <Stack.Screen name="Onboarding" component={OnboardingScreen} options={{ animation: 'fade' }} />
@@ -130,6 +146,7 @@ export default function RootNavigator() {
 
         <Stack.Screen name="BloodRequest" component={BloodRequestScreen} />
         <Stack.Screen name="BloodBanks" component={BloodBanksScreen} />
+        <Stack.Screen name="BloodAvailability" component={BloodAvailabilityScreen} />
         <Stack.Screen name="BloodRaise" component={BloodRaiseScreen} />
         <Stack.Screen name="BloodStatus" component={BloodStatusScreen} />
 

@@ -3,7 +3,7 @@ import { env, isProduction } from '../config/env.js'
 import { DEFAULT_ROLES } from '../config/permissions.js'
 import AdminRole from '../models/auth/AdminRole.js'
 import AdminUser from '../models/auth/AdminUser.js'
-import User from '../models/auth/User.js'
+import { upsertAccount } from '../models/auth/accounts.js'
 import Faq from '../models/content/Faq.js'
 import LegalPage from '../models/content/LegalPage.js'
 import Zone from '../models/content/Zone.js'
@@ -96,6 +96,12 @@ export async function seedDatabase() {
     await KycDocType.insertMany(docs)
     console.log(`✅ KYC document types loaded: ${docs.length}`)
   }
+  // Blood Bank panel: its document types, added to databases seeded before blood banks could register.
+  if (!(await KycDocType.exists({ role: 'blood_bank' }))) {
+    const docs = JSON.parse(readFileSync(new URL('./seed-data/kyc-doc-types-blood-bank.json', import.meta.url), 'utf8'))
+    await KycDocType.insertMany(docs)
+    console.log(`✅ Blood bank KYC document types loaded: ${docs.length}`)
+  }
   // Certificates can be sent with just their number. Only fills types never set, so a choice
   // made later in Admin → Document types is kept. Photo-only types (profile/shop photo) are left out.
   const PHOTO_OPTIONAL = {
@@ -116,6 +122,26 @@ export async function seedDatabase() {
   }
   console.log('✓ Doctor consulting hours filled in where missing')
 
+  // Laboratory panel: KYC documents a lab uploads, and the test categories labs file tests under.
+  if (!(await KycDocType.exists({ role: 'lab' }))) {
+    const labDocs = [
+      { code: 'cea', title: 'Clinical establishment registration', description: 'State Clinical Establishments Act / health department registration of the laboratory', numberLabel: 'Registration number', needsExpiry: true, photoOptional: false, required: true, sortOrder: 10 },
+      { code: 'pathologist', title: 'Pathologist registration', description: 'Medical council registration of the pathologist who signs reports (MD Pathology)', numberLabel: 'Council registration number', needsExpiry: false, photoOptional: false, required: true, sortOrder: 20 },
+      { code: 'owner_id', title: 'Owner PAN / ID proof', description: 'PAN card of the owner or the company', numberLabel: 'PAN', needsExpiry: false, photoOptional: false, required: true, sortOrder: 30 },
+      { code: 'nabl', title: 'NABL accreditation certificate', description: 'Optional — shown to customers as “NABL accredited” once verified', numberLabel: 'Certificate number', needsExpiry: true, photoOptional: false, required: false, sortOrder: 40 },
+      { code: 'gst', title: 'GST certificate', description: 'Optional — needed for GST invoices on payouts', numberLabel: 'GSTIN', needsExpiry: false, photoOptional: true, required: false, sortOrder: 50 },
+      { code: 'lab_photo', title: 'Laboratory photo', description: 'A clear photo of the lab front / reception with its name board', numberLabel: '', needsExpiry: false, photoOptional: false, required: true, sortOrder: 60 },
+    ]
+    await KycDocType.insertMany(labDocs.map((d) => ({ ...d, role: 'lab', active: true })))
+    console.log(`✅ Laboratory KYC document types loaded: ${labDocs.length}`)
+  }
+  const LabCategory = CATALOG['lab-categories'].Model
+  if (!(await LabCategory.exists({}))) {
+    const cats = [['full-body', 'Full body checkups'], ['diabetes', 'Diabetes'], ['thyroid', 'Thyroid'], ['heart', 'Heart & lipids'], ['liver-kidney', 'Liver & kidney'], ['vitamins', 'Vitamins & minerals'], ['blood', 'Blood tests'], ['infection', 'Fever & infection'], ['women', 'Women’s health'], ['hormones', 'Hormones'], ['allergy', 'Allergy'], ['urine', 'Urine & stool']]
+    await LabCategory.insertMany(cats.map(([code, name], i) => ({ code, name, sortOrder: (i + 1) * 10 })))
+    console.log(`✅ Lab test categories loaded: ${cats.length}`)
+  }
+
   // Default platform commission per service (edit in Admin → Pricing & commission).
   for (const [service, percent] of Object.entries({ ambulance: 20, medicine: 15, nursing: 15, lab: 20, doctor: 20 })) {
     const r = await CommissionRule.updateOne({ service, partner: null }, { $setOnInsert: { service, partner: null, percent } }, { upsert: true })
@@ -124,15 +150,15 @@ export async function seedDatabase() {
 
   if (!isProduction) {
     const demo = [
-      { phone: '+919000000001', name: 'Demo Customer', roles: ['customer'] },
-      { phone: '+919000000002', name: 'Demo Driver', roles: ['driver'] },
-      { phone: '+919000000003', name: 'Demo Vendor', roles: ['vendor'] },
-      { phone: '+919000000004', name: 'Demo Caretaker', roles: ['caretaker'] },
+      { phone: '+919000000001', name: 'Demo Customer', role: 'customer' },
+      { phone: '+919000000002', name: 'Demo Driver', role: 'driver' },
+      { phone: '+919000000003', name: 'Demo Vendor', role: 'vendor' },
+      { phone: '+919000000004', name: 'Demo Caretaker', role: 'caretaker' },
+      { phone: '+919000000005', name: 'Demo Laboratory', role: 'lab' },
     ]
-    for (const user of demo) {
-      await User.updateOne({ phone: user.phone }, { $setOnInsert: { ...user, profileCompleted: true } }, { upsert: true })
-    }
-    console.log('✅ Demo app accounts: +91 90000 0000[1-4] (customer, driver, vendor, caretaker)')
+    // Each into its own login collection (user_logins, driver_logins, …).
+    for (const { role, phone, name } of demo) await upsertAccount(role, phone, { name, profileCompleted: true })
+    console.log('✅ Demo app accounts: +91 90000 0000[1-5] (customer, driver, vendor, caretaker, lab)')
   }
 
   console.log('🎉 Seeding complete')

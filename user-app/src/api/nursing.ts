@@ -14,6 +14,8 @@ export type NursingBooking = {
   code: string;
   status: NursingStatus;
   service: { code: string; name: string };
+  /** Why no caretaker was found (status no_caretaker). */
+  noMatchReason?: string;
   package: { code: string; label: string; price: number };
   hours: number;
   days: number;
@@ -49,6 +51,7 @@ export const nursingApi = {
     address: { label?: string; line: string; area?: string; city: string; pincode?: string; location?: LatLng };
     paymentMethod: 'cash' | 'online';
   }) => api<{ data: NursingBooking }>('POST', '/app/nursing/bookings', body).then((r) => r.data),
+  list: () => api<{ data: NursingBooking[] }>('GET', '/app/nursing/bookings').then((r) => r.data),
   get: (id: string) => api<{ data: NursingBooking }>('GET', `/app/nursing/bookings/${id}`).then((r) => r.data),
   cancel: (id: string, reason = '') => api<{ data: NursingBooking }>('POST', `/app/nursing/bookings/${id}/cancel`, { reason }).then((r) => r.data),
   retry: (id: string) => api<{ data: NursingBooking }>('POST', `/app/nursing/bookings/${id}/retry`).then((r) => r.data),

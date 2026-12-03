@@ -1,7 +1,7 @@
 import { NOTIFICATION_TEMPLATES } from '../config/notificationTemplates.js'
 import { Campaign, Notification, NotificationTemplate } from '../models/notifications/index.js'
 import Device from '../models/auth/Device.js'
-import User from '../models/auth/User.js'
+import { APP_ROLES, CustomerAccount, findAccounts } from '../models/auth/accounts.js'
 import { Partner } from '../models/partners/index.js'
 import { sendPush } from './pushProvider.js'
 import { emitToUser } from '../sockets/index.js'
@@ -13,7 +13,7 @@ import { emitToUser } from '../sockets/index.js'
  */
 
 const BUILT_IN = new Map(NOTIFICATION_TEMPLATES.map((t) => [t.key, t]))
-const APP_FOR = { customer: 'user', driver: 'driver', vendor: 'partner', caretaker: 'partner', partner: 'partner' }
+const APP_FOR = { customer: 'user', driver: 'driver', vendor: 'partner', caretaker: 'partner', partner: 'partner', blood_bank: 'bloodbank', lab: 'lab' }
 
 let overrides = null
 let overridesAt = 0
@@ -60,12 +60,12 @@ async function deliver(userId, { app, key, service, title, body, ref, dedupeKey,
 }
 
 /** Sends one template to one person. Never throws (a failed notice must not break the booking). */
-export async function notify(key, userId, vars = {}, { ref, dedupeKey } = {}) {
+export async function notify(key, userId, vars = {}, { ref, dedupeKey, app } = {}) {
   try {
     if (!userId) return null
     const t = await templateFor(key)
     if (!t || !t.active) return null
-    return await deliver(userId, { app: APP_FOR[t.to], key, service: t.service, title: render(t.title, vars), body: render(t.body, vars), ref, dedupeKey, push: t.push })
+    return await deliver(userId, { app: app || APP_FOR[t.to], key, service: t.service, title: render(t.title, vars), body: render(t.body, vars), ref, dedupeKey, push: t.push })
   } catch (err) {
     console.error('[notify]', key, err.message)
     return null
@@ -108,10 +108,13 @@ const AUDIENCE_ROLES = { drivers: ['driver'], vendors: ['vendor'], caretakers: [
 async function audienceUsers(audience, city) {
   if (audience === 'customers' || audience === 'everyone') {
     // Customers have no city on the server (addresses live on the phone), so the city filter applies to partners only.
-    const users = await User.find({ status: { $ne: 'blocked' }, ...(audience === 'customers' ? { roles: 'customer' } : {}) })
-      .select('_id roles')
-      .lean()
-    return users.map((u) => ({ id: u._id, app: audience === 'customers' ? 'user' : '' }))
+    if (audience === 'customers') {
+      const users = await CustomerAccount.find({ status: 'active' }).select('_id').lean()
+      return users.map((u) => ({ id: u._id, app: 'user' }))
+    }
+    // Everyone: each person once (their logins share one id); app '' shows it in every app they use.
+    const accounts = await findAccounts(APP_ROLES, { status: 'active' }, '_id')
+    return [...new Set(accounts.map((a) => String(a._id)))].map((id) => ({ id, app: '' }))
   }
   const partners = await Partner.find({ role: { $in: AUDIENCE_ROLES[audience] }, status: 'approved', ...(city ? { city: new RegExp(`^${city}$`, 'i') } : {}) }).select('user role').lean()
   return partners.map((p) => ({ id: p.user, app: p.role === 'driver' ? 'driver' : 'partner' }))

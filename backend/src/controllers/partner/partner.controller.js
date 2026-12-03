@@ -1,6 +1,7 @@
 import { AmbulanceType } from '../../models/catalog/index.js'
 import { KycDocType, KycDocument, Partner, PrivateFile } from '../../models/partners/index.js'
-import { PROFILE_SCHEMAS, bankSchema, documentFieldsSchema } from '../../validation/partnerSchemas.js'
+import DriverPresence from '../../models/partners/DriverPresence.js'
+import { PROFILE_SCHEMAS, bankSchema, documentFieldsSchema, draftProfileSchema } from '../../validation/partnerSchemas.js'
 import {
   blockers,
   documentChecklist,
@@ -12,6 +13,7 @@ import {
   storePrivateFile,
 } from '../../services/partner.service.js'
 import { encrypt } from '../../utils/crypto.js'
+import { syncListing } from '../../services/bloodbank.service.js'
 import { ApiError } from '../../utils/ApiError.js'
 
 const fieldErrorsOf = (zodError) => {
@@ -51,7 +53,11 @@ export async function updateProfile(req, res) {
   const body = parsed.data
 
   // Keep the shop's saved GPS position unless a new one is sent.
-  if (partner.role === 'vendor' || partner.role === 'caretaker') body.details.location ??= partner.details?.location
+  if (partner.role === 'vendor' || partner.role === 'caretaker' || partner.role === 'blood_bank' || partner.role === 'lab') body.details.location ??= partner.details?.location
+  // Labs: the collection team is managed on its own page, not in the profile form.
+  if (partner.role === 'lab') body.details.collectors = partner.details?.collectors ?? []
+  // The catalogue listing the bank was given on approval stays linked.
+  if (partner.role === 'blood_bank') body.details.bankCode = partner.details?.bankCode
   if (partner.role === 'caretaker' && !body.details.services?.length) body.details.services = partner.details?.services ?? []
 
   if (partner.role === 'driver') {
@@ -62,17 +68,70 @@ export async function updateProfile(req, res) {
   }
 
   // A change to an approved profile goes back for review only if identity details change.
-  const identityChanged = partner.status === 'approved' && (body.displayName !== partner.displayName || JSON.stringify(body.details?.vehicle?.plate) !== JSON.stringify(partner.details?.vehicle?.plate))
+  const identityChanged =
+    partner.status === 'approved' &&
+    (body.displayName !== partner.displayName ||
+      JSON.stringify(body.details?.vehicle?.plate) !== JSON.stringify(partner.details?.vehicle?.plate) ||
+      (partner.role === 'blood_bank' && body.details?.licenceNo !== partner.details?.licenceNo) ||
+      (partner.role === 'lab' && body.details?.registrationNo !== partner.details?.registrationNo))
   partner.set({ ...body, profileCompleted: true })
   partner.markModified('details')
   if (identityChanged) partner.status = 'pending'
   await partner.save()
+  if (partner.role === 'driver' && body.details?.vehicle?.type) {
+    await DriverPresence.updateOne({ user: req.user._id }, { ambulanceType: body.details.vehicle.type })
+  }
+  // An approved blood bank's edits (hours, phone, address…) show to customers straight away.
+  if (partner.role === 'blood_bank') await syncListing(partner)
   // First profile save also names the account (shown in Admin → App users).
   if (!req.user.name) {
-    req.user.name = partner.role === 'vendor' ? body.details.ownerName : body.displayName
+    req.user.name = partner.role === 'vendor' ? body.details.ownerName : partner.role === 'blood_bank' ? body.details.inCharge : partner.role === 'lab' ? body.details.ownerName : body.displayName
     req.user.profileCompleted = true
     await req.user.save()
   }
+  res.json({ success: true, data: await state(partner) })
+}
+
+/**
+ * PUT /api/v1/partner/profile/draft — keep a half-filled registration form.
+ * Fields are only type-checked and merged into what is already saved; the
+ * profile stays incomplete until the full PUT /partner/profile succeeds. Only
+ * while registering (draft / sent back): a live profile is edited in full.
+ */
+export async function saveDraft(req, res) {
+  const partner = await current(req)
+  assertEditable(partner)
+  if (!['draft', 'rejected'].includes(partner.status)) {
+    throw new ApiError(409, 'Your registration has already been submitted.', { code: 'NOT_A_DRAFT' })
+  }
+  // A finished profile only changes through the full check, so it can never go back to half-valid.
+  if (partner.profileCompleted) throw new ApiError(409, 'Your profile is complete: save it with the full form.', { code: 'PROFILE_COMPLETE' })
+  const parsed = draftProfileSchema(partner.role).safeParse(req.body || {})
+  if (!parsed.success) throw invalid(fieldErrorsOf(parsed.error))
+  const { details, ...top } = parsed.data
+  for (const [k, v] of Object.entries(top)) if (v !== undefined) partner[k] = v
+  partner.details = { ...(partner.details || {}), ...Object.fromEntries(Object.entries(details).filter(([, v]) => v !== undefined)) }
+  partner.markModified('details')
+  await partner.save()
+  res.json({ success: true, data: await state(partner) })
+}
+
+/**
+ * PUT /api/v1/partner/location  { lat, lng } — the shop's (or home base's) GPS
+ * position, without re-sending the whole profile. Used to route nearby orders.
+ */
+export async function setLocation(req, res) {
+  const partner = await current(req)
+  assertEditable(partner)
+  const lat = Number(req.body?.lat)
+  const lng = Number(req.body?.lng)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) {
+    throw invalid({ location: 'We couldn’t read your location. Try again outdoors or with GPS on.' })
+  }
+  partner.details = { ...(partner.details || {}), location: { lat, lng } }
+  partner.markModified('details')
+  await partner.save()
+  if (partner.role === 'blood_bank') await syncListing(partner)
   res.json({ success: true, data: await state(partner) })
 }
 

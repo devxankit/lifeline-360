@@ -39,27 +39,36 @@ export function SwipeToConfirm({
   const latest = useRef({ onConfirm, maxDrag, disabled });
   latest.current = { onConfirm, maxDrag, disabled };
   const busy = useRef(false);
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // A new step gets a fresh slider.
   useEffect(() => {
+    if (resetTimer.current) clearTimeout(resetTimer.current);
     pan.stopAnimation();
     pan.setValue(0);
     busy.current = false;
   }, [title, pan]);
+  useEffect(() => () => {
+    if (resetTimer.current) clearTimeout(resetTimer.current);
+  }, []);
 
-  const finish = (dx: number) => {
+  // Past 60% of the track, or a quick flick past a third of it, counts as a swipe.
+  const finish = (dx: number, vx = 0) => {
     const max = latest.current.maxDrag;
-    if (dx >= max * 0.75) {
+    if (dx >= max * 0.6 || (vx > 0.5 && dx >= max * 0.35)) {
       busy.current = true;
-      Animated.timing(pan, { toValue: max, duration: 150, useNativeDriver: true }).start(() => {
+      Animated.timing(pan, { toValue: max, duration: 120, useNativeDriver: true }).start(() => {
         latest.current.onConfirm();
-        setTimeout(() => {
-          pan.setValue(0);
+        // The knob stays at the end until the next step's title arrives (which resets it);
+        // if the step didn't change (the update failed), it comes back so the driver can retry.
+        resetTimer.current = setTimeout(() => {
+          Animated.timing(pan, { toValue: 0, duration: 200, useNativeDriver: true }).start();
           busy.current = false;
-        }, 600);
+        }, 2500);
       });
     } else {
-      Animated.spring(pan, { toValue: 0, bounciness: 12, useNativeDriver: true }).start();
+      // Quick, low-bounce return: a long wobble reads as "stuck".
+      Animated.spring(pan, { toValue: 0, bounciness: 2, speed: 24, useNativeDriver: true }).start();
     }
   };
 
@@ -77,7 +86,7 @@ export function SwipeToConfirm({
       onPanResponderMove: (_, g) => {
         pan.setValue(Math.max(0, Math.min(g.dx, latest.current.maxDrag)));
       },
-      onPanResponderRelease: (_, g) => finish(g.dx),
+      onPanResponderRelease: (_, g) => finish(g.dx, g.vx),
       onPanResponderTerminate: (_, g) => finish(g.dx),
     }),
   ).current;

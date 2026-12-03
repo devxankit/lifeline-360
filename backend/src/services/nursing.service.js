@@ -2,9 +2,10 @@ import crypto from 'node:crypto'
 import NursingBooking, { NURSING_ACTIVE, NURSING_HOLDS } from '../models/bookings/NursingBooking.js'
 import { Partner } from '../models/partners/index.js'
 import { NursingService } from '../models/catalog/index.js'
-import User from '../models/auth/User.js'
+import { CaretakerAccount } from '../models/auth/accounts.js'
 import { getSetting } from './settings.service.js'
-import { distanceKm, isPoint } from './geo.js'
+import { distanceKm, isPoint, sameCity } from './geo.js'
+import { addressLocation } from './maps.service.js'
 import { commissionPercent, recordJobEarning, split } from './ledger.service.js'
 import { recordCashPayment } from './payments.service.js'
 import { emitToOps, emitToUser } from '../sockets/index.js'
@@ -118,7 +119,7 @@ async function notify(b) {
 /* -------------------------------------------------------------- caretakers */
 
 const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
-const slotOf = (hour) => (hour >= 8 && hour < 14 ? 'morning' : hour >= 14 && hour < 20 ? 'afternoon' : 'night')
+const slotOf = (hour) => (hour >= 7 && hour < 14 ? 'morning' : hour >= 14 && hour < 20 ? 'afternoon' : 'night')
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
 /** Is the start time inside the caretaker's weekly schedule and not a leave day? No schedule saved = any time. */
@@ -183,7 +184,7 @@ async function candidates(b) {
     .filter((p) => !asked.has(String(p.user)) && !taken.has(String(p.user)) && offersService(p, b.service.code) && scheduleAllows(p, b.startAt))
     .map((p) => {
       const km = distanceKm(here, p.details?.location)
-      const near = km != null ? km <= radius : (b.address?.city || '').toLowerCase() === (p.city || '').toLowerCase()
+      const near = km != null ? km <= radius : sameCity(b.address?.city, p.city)
       return { partner: p, km, near, preferred: b.preferredCaretaker && String(b.preferredCaretaker) === String(p.user) }
     })
     .filter((c) => c.near || c.preferred)
@@ -223,7 +224,7 @@ export async function createBooking(customerId, input) {
     endAt,
     patient: input.patient,
     careNotes: (input.notes || '').split(/\n|;/).map((s) => s.trim()).filter(Boolean).slice(0, 10),
-    address: { ...input.address, location: isPoint(input.address.location) ? input.address.location : undefined },
+    address: { ...input.address, location: await addressLocation(input.address) },
     paymentMethod: input.paymentMethod,
     amount: pkg.price,
     preferredCaretaker: input.caretakerId || undefined,
@@ -263,7 +264,7 @@ export async function offerNext(bookingId) {
   )
   if (!offered) return
   emitToUser(String(ct), 'caretaker:booking:new', await caretakerView(offered))
-  push('caretaker.new_request', ct, { service: offered.service?.name, patient: offered.patient?.name, start: offered.startAt.toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }), minutes }, { ref: { type: 'nursing', id: String(offered._id) }, dedupeKey: `caretaker.new_request:${offered._id}:${ct}` })
+  push('caretaker.new_request', ct, { service: offered.service?.name, patient: offered.patient?.name, start: offered.startAt.toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }), minutes }, { ref: { type: 'nursing', id: String(offered._id) }, dedupeKey: `caretaker.new_request:${offered._id}:${ct}:${offered.offers.length}` })
   emitToOps('ops:nursing', { id: String(offered._id), code: offered.code, status: offered.status })
   clearTimer(bookingId)
   timers.set(String(bookingId), setTimeout(() => endOffer(bookingId, ct, 'timeout').catch(console.error), minutes * 60000 + 500))
@@ -301,7 +302,7 @@ export async function acceptBooking(caretakerId, bookingId) {
   if (!b.offer?.expiresAt || b.offer.expiresAt < new Date()) throw new ApiError(409, 'This request is no longer available.', { code: 'OFFER_GONE' })
   const [partner, user, pct] = await Promise.all([
     Partner.findOne({ user: caretakerId, role: 'caretaker' }).lean(),
-    User.findById(caretakerId).select('phone').lean(),
+    CaretakerAccount.findById(caretakerId).select('phone').lean(),
     commissionPercent('nursing', caretakerId),
   ])
   const { commission, share } = split(b.amount, pct)

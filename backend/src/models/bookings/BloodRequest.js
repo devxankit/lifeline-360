@@ -3,9 +3,9 @@ import mongoose from 'mongoose'
 const { Schema, model } = mongoose
 
 /**
- * Blood request to a blood bank (Phase 9). Banks have no panel yet, so the
- * operations team answers for them: pending → accepted (units reserved) |
- * declined → collected; or cancelled.
+ * Blood request to a blood bank (Phase 9). A registered bank answers from its
+ * Blood Bank panel (/blood-bank); for other banks the operations team answers:
+ * pending → accepted (units reserved) | declined → collected; or cancelled.
  */
 export const BLOOD_STATUSES = ['pending', 'accepted', 'declined', 'collected', 'cancelled']
 export const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-']
@@ -14,7 +14,7 @@ export const BLOOD_COMPONENTS = ['Whole blood', 'Red cells (PRBC)', 'Platelets',
 const bloodRequestSchema = new Schema(
   {
     code: { type: String, required: true, unique: true }, // LL-B-12345
-    customer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    customer: { type: Schema.Types.ObjectId, ref: 'CustomerAccount', required: true },
     status: { type: String, enum: BLOOD_STATUSES, default: 'pending' },
     group: { type: String, enum: BLOOD_GROUPS, required: true },
     component: { type: String, enum: BLOOD_COMPONENTS, required: true },
@@ -26,6 +26,8 @@ const bloodRequestSchema = new Schema(
     hasPrescription: Boolean,
     contactPhone: String,
     reservedUntil: Date,
+    /** 4-digit code the customer shows at the bank's counter to collect reserved units. */
+    collectCode: String,
     bankNote: String,
     cancelReason: String,
     cancelledBy: String,

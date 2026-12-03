@@ -5,6 +5,7 @@ import { LifelineMark, Wordmark } from '../../components/brand';
 import T from '../../components/T';
 import { colors } from '../../theme';
 import { useDriverStore } from '../../store/DriverStore';
+import { registrationStack } from '../../navigation/registration';
 
 export default function SplashScreen() {
   const nav = useNavigation<any>();
@@ -22,7 +23,7 @@ export default function SplashScreen() {
       if (cancelled) return;
       const status = kyc?.partner.status;
       if (!session.isLoggedIn) nav.replace('PhoneLogin');
-      else if (status ? status === 'draft' : !session.isOnboarded) nav.replace('DriverDetails');
+      else if (status ? status === 'draft' : !session.isOnboarded) nav.reset(registrationStack(kyc));
       else if (status ? status !== 'approved' : session.kycStatus !== 'approved') nav.replace('KycPending');
       else nav.replace('MainTabs');
     });

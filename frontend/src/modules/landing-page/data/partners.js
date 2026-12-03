@@ -5,6 +5,8 @@
 export const partnerTypes = [
   {
     id: 'pharmacy',
+    /** Where existing partners log in (and new ones sign up). */
+    portal: '/partner',
     title: 'Pharmacies',
     icon: 'store',
     tone: 'brand',
@@ -20,6 +22,7 @@ export const partnerTypes = [
   },
   {
     id: 'caretaker',
+    portal: '/partner',
     title: 'Nurses & caretakers',
     icon: 'handHeart',
     tone: 'aqua',
@@ -35,6 +38,7 @@ export const partnerTypes = [
   },
   {
     id: 'ambulance',
+    portal: '/driver',
     title: 'Ambulance drivers',
     icon: 'ambulance',
     tone: 'emergency',
@@ -50,6 +54,7 @@ export const partnerTypes = [
   },
   {
     id: 'laboratory',
+    portal: '/lab/login',
     title: 'Laboratories',
     icon: 'microscope',
     tone: 'aqua',
@@ -65,6 +70,7 @@ export const partnerTypes = [
   },
   {
     id: 'blood-bank',
+    portal: '/blood-bank/login',
     title: 'Blood banks',
     icon: 'droplets',
     tone: 'emergency',

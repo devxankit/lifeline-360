@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CalendarX, ChevronRight, FileText, Phone } from 'lucide-react-native';
 import T from '../components/T';
@@ -9,6 +10,9 @@ import { colors, radius, service, ServiceKey } from '../theme';
 import { caretakers, doctors, labItems, nursingServices } from '../data/catalog';
 import { Booking, useStore } from '../store/AppStore';
 import { rupees } from '../utils/format';
+import { ambulanceApi, type AmbulanceBooking } from '../api/ambulance';
+import { MEDICINE_STEP, medicineApi } from '../api/medicine';
+import { NURSING_STEP, nursingApi } from '../api/nursing';
 
 const DONE = ['Completed', 'Delivered', 'Cancelled', 'Rejected', 'Report ready'];
 
@@ -17,18 +21,89 @@ export function openBooking(nav: any, b: Booking) {
   else if (b.service === 'medicine') nav.navigate('OrderTracking', { id: b.id });
   else if (b.service === 'nursing' && b.meta?.serverId) nav.navigate('NursingTracking', { id: b.id });
   else if (b.service === 'blood') nav.navigate('BloodStatus', { id: b.id });
-  else if (b.service === 'ambulance') nav.navigate(b.status === 'Completed' || b.status === 'Cancelled' ? 'BookingDetail' : 'AmbulanceTracking', { id: b.id });
+  else if (b.service === 'ambulance') {
+    const stage = b.meta?.stage;
+    if (b.status === 'Completed' || b.status === 'Cancelled') nav.navigate('BookingDetail', { id: b.id });
+    else if (stage === 'searching' || stage === 'no_driver' || b.status === 'Finding ambulance' || b.status === 'No ambulance free') nav.navigate('AmbulanceSearching', { id: b.id });
+    else nav.navigate('AmbulanceTracking', { id: b.id });
+  }
   else if (b.service === 'lab' && b.meta?.serverId) nav.navigate('LabTracking', { id: b.id });
   else if (b.service === 'lab' && b.status === 'Report ready') nav.navigate('ReportView', { id: b.id });
   else if (b.service === 'membership') nav.navigate('Membership');
   else nav.navigate('BookingDetail', { id: b.id });
 }
 
+const AMB_LABEL: Record<AmbulanceBooking['status'], string> = {
+  searching: 'Finding ambulance',
+  accepted: 'On the way',
+  arrived: 'Arrived',
+  on_board: 'To hospital',
+  reached: 'At hospital',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+  no_driver: 'No ambulance free',
+};
+
 export function BookingsScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
-  const { bookings } = useStore();
+  const { user, bookings, upsertBookings } = useStore();
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
   const [filter, setFilter] = useState<ServiceKey | 'all'>('all');
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!user) return;
+      Promise.allSettled([ambulanceApi.list(), nursingApi.list(), medicineApi.list()]).then(([amb, nur, med]) => {
+        const synced: Booking[] = [];
+        if (amb.status === 'fulfilled') {
+          for (const b of amb.value) {
+            synced.push({
+              id: b.code,
+              service: 'ambulance',
+              title: `${b.ambulanceTypeName} ambulance`,
+              subtitle: `To ${b.hospital?.name || 'hospital'}`,
+              when: 'Now',
+              status: AMB_LABEL[b.status],
+              amount: b.fare?.final ?? null,
+              createdAt: Date.parse(b.createdAt) || Date.now(),
+              meta: { serverId: b.id, typeId: b.ambulanceType, hospitalId: b.hospital?.code, pickup: b.pickup?.address, stage: b.status, driver: b.driver?.name },
+            });
+          }
+        }
+        if (nur.status === 'fulfilled') {
+          for (const b of nur.value) {
+            synced.push({
+              id: b.id,
+              service: 'nursing',
+              title: `${b.service.name} · ${b.package.label}`,
+              subtitle: b.caretaker?.name ? `${b.code} · ${b.caretaker.name}` : b.code,
+              when: new Date(b.startAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }),
+              status: NURSING_STEP[b.status].badge,
+              amount: b.amount,
+              createdAt: Date.parse(b.createdAt) || Date.now(),
+              meta: { serverId: b.id, code: b.code, serviceId: b.service.code, method: b.paymentMethod },
+            });
+          }
+        }
+        if (med.status === 'fulfilled') {
+          for (const o of med.value) {
+            synced.push({
+              id: o.id,
+              service: 'medicine',
+              title: o.items.length ? `Medicine order · ${o.items.length} item${o.items.length > 1 ? 's' : ''}` : 'Prescription medicine order',
+              subtitle: o.vendor?.name ? `${o.code} · ${o.vendor.name}` : o.code,
+              when: MEDICINE_STEP[o.status].title,
+              status: MEDICINE_STEP[o.status].badge,
+              amount: o.totals.total,
+              createdAt: Date.parse(o.createdAt) || Date.now(),
+              meta: { serverId: o.id, code: o.code, method: o.paymentMethod === 'cod' ? 'cash' : 'online' },
+            });
+          }
+        }
+        if (synced.length) upsertBookings(synced);
+      });
+    }, [user, upsertBookings]),
+  );
   const list = useMemo(
     () =>
       bookings

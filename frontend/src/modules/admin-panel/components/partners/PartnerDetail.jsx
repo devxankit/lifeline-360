@@ -4,7 +4,7 @@ import { useAdminAuth } from '../../context/AuthContext'
 import { partnersApi } from '../../services/adminApi'
 import { Alert, Badge, Btn, Field, Modal, Spinner, formatDateTime } from '../common/ui'
 
-export const ROLE_LABELS = { driver: 'Driver', vendor: 'Medicine vendor', caretaker: 'Nurse / caretaker' }
+export const ROLE_LABELS = { driver: 'Driver', vendor: 'Medicine vendor', caretaker: 'Nurse / caretaker', blood_bank: 'Blood bank', lab: 'Laboratory' }
 export const STATUS = {
   draft: ['Signing up', 'gray'],
   pending: ['Waiting for review', 'amber'],
@@ -19,7 +19,7 @@ const DOC_STATE = {
   rejected: ['Rejected', 'red'],
   expired: ['Expired', 'red'],
 }
-const WRITE = { driver: 'drivers.write', vendor: 'vendors.write', caretaker: 'caretakers.write' }
+const WRITE = { driver: 'drivers.write', vendor: 'vendors.write', caretaker: 'caretakers.write', blood_bank: 'bloodBanks.write', lab: 'labs.write' }
 
 export const StatusBadge = ({ status }) => <Badge tone={STATUS[status]?.[1]}>{STATUS[status]?.[0] ?? status}</Badge>
 
@@ -50,6 +50,38 @@ function profileRows(p) {
       ['Address', [d.address, d.pincode].filter(Boolean).join(' – ') || '—'],
       ['Hours', d.opensAt ? `${d.opensAt} – ${d.closesAt}` : '—'],
       ['Delivery radius', d.deliveryRadiusKm ? `${d.deliveryRadiusKm} km` : '—'],
+      ['Map position', d.location?.lat != null ? `${d.location.lat}, ${d.location.lng}` : <span key="noloc" className="font-semibold text-danger">Not set: orders match by city name only. Ask the store to tap “Use my current location” in the partner app.</span>],
+    ]
+  }
+  if (p.role === 'lab') {
+    const loc = d.location?.lat != null ? `${d.location.lat}, ${d.location.lng}` : ''
+    return [
+      ['Registration no.', d.registrationNo || '—'],
+      ['NABL accreditation', d.accreditation || '—'],
+      ['Owner / director', d.ownerName || '—'],
+      ['Pathologist in charge', d.pathologist || '—'],
+      ['Contact phone / email (public)', [d.phone, d.email].filter(Boolean).join(' · ') || '—'],
+      ['GSTIN', d.gstin || '—'],
+      ['Address', [d.address, p.area, p.city, d.pincode].filter(Boolean).join(', ') || '—'],
+      ['Map position', loc ? <a key="map" className="text-brand-700 underline" href={`https://www.google.com/maps?q=${loc}`} target="_blank" rel="noreferrer">{loc}</a> : '—'],
+      ['Hours', d.opensAt ? `${d.opensAt} – ${d.closesAt}` : '—'],
+      ['Home collection', d.homeCollection === false ? 'Paused' : `Within ${d.collectionRadiusKm ?? 10} km · ${d.slotCapacity ?? 10} bookings per slot`],
+      ['Collection team', `${(d.collectors || []).length} collector(s)`],
+    ]
+  }
+  if (p.role === 'blood_bank') {
+    const loc = d.location?.lat != null ? `${d.location.lat}, ${d.location.lng}` : ''
+    return [
+      ['Type', [d.category, d.parentHospital].filter(Boolean).join(' · ') || '—'],
+      ['Licence (Form 28C)', d.licenceNo || '—'],
+      ['Medical officer in charge', d.inCharge || '—'],
+      ['Contact phone / email (public)', [d.phone, d.email].filter(Boolean).join(' · ') || '—'],
+      ['Address', [d.address, p.area, p.city, d.pincode].filter(Boolean).join(', ') || '—'],
+      ['Map position', loc ? <a key="map" className="text-brand-700 underline" href={`https://www.google.com/maps?q=${loc}`} target="_blank" rel="noreferrer">{loc}</a> : '—'],
+      ['Hours', d.open24x7 === false ? `${d.opensAt} – ${d.closesAt}` : 'Open 24 hours'],
+      ['Service area', [d.serviceRadiusKm ? `${d.serviceRadiusKm} km` : '', join(d.serviceAreas) === '—' ? '' : join(d.serviceAreas)].filter(Boolean).join(' · ') || '—'],
+      ['Components', join(d.components)],
+      ['Catalogue listing', d.bankCode ? `Live as ${d.bankCode}` : 'Created when approved'],
     ]
   }
   return [
@@ -202,7 +234,10 @@ export default function PartnerDetail({ id, onClose, onChanged }) {
         <div className="space-y-6">
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <StatusBadge status={p.status} />
-            <a className="font-medium text-brand-600 tabular-nums" href={`tel:${p.user?.phone}`}>{p.user?.phone}</a>
+            <span className="text-ink-500">
+              Login{' '}
+              <a className="font-medium text-brand-600 tabular-nums" href={`tel:${p.user?.phone}`}>{p.user?.phone}</a>
+            </span>
             <span className="text-ink-500">{[p.area, p.city].filter(Boolean).join(', ')}</span>
             <span className="text-ink-500">Joined {formatDate(p.createdAt)}{p.submittedAt ? ` · Sent ${formatDateTime(p.submittedAt)}` : ''}</span>
           </div>
@@ -222,6 +257,15 @@ export default function PartnerDetail({ id, onClose, onChanged }) {
               <Btn variant="danger" className="h-10" loading={state.busy} disabled={!reason.trim()} onClick={() => decide({ decision, reason: reason.trim() })}>
                 {decision === 'reject' ? 'Send back' : 'Suspend'}
               </Btn>
+            </div>
+          ) : null}
+
+          {p.status === 'draft' && p.progress ? (
+            <div className="rounded-lg bg-ink-50 px-3 py-2 text-sm text-ink-700">
+              <p className="font-semibold">Registration not finished: stopped at {p.progress.label.toLowerCase()}</p>
+              <p className="mt-0.5 text-xs text-ink-500">
+                Last activity {formatDateTime(p.updatedAt)}. They can sign in and continue where they left off; nothing reaches the review queue until they submit.
+              </p>
             </div>
           ) : null}
 

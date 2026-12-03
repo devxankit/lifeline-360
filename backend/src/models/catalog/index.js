@@ -73,7 +73,7 @@ export const Medicine = model(
     imageUrl: { type: String, default: '' },
     // Set when a pharmacy added it from the Partner app. It is saved hidden (active: false)
     // and customers see it once an admin switches it on in Catalogue → Medicines.
-    addedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    addedBy: { type: Schema.Types.ObjectId, ref: 'VendorAccount', default: null },
     addedByName: { type: String, default: '' }, // the pharmacy's name, for the admin list
   },
   (s) => s.index({ name: 'text', maker: 'text' })
@@ -90,6 +90,17 @@ export const LabTest = model('LabTest', {
   preparation: { type: String, default: '' },
   includes: { type: [String], default: [] },
   homeCollection: { type: Boolean, default: true },
+  /** LabTestCategory.code, e.g. 'diabetes' (empty = uncategorised). */
+  category: { type: String, default: '' },
+  /** The registered lab (Laboratory panel) that offers and prices this test; null = Lifeline's own catalogue. */
+  lab: { type: mongoose.Schema.Types.ObjectId, ref: 'Partner', default: null, index: true },
+  labName: { type: String, default: '' },
+})
+
+/** Groups for lab tests (Diabetes, Thyroid, Heart…). Managed in Admin → Catalogue; labs pick from them. */
+export const LabTestCategory = model('LabTestCategory', {
+  name: { type: String, required: true },
+  description: { type: String, default: '' },
 })
 
 export const LabSlot = model('LabSlot', {
@@ -153,8 +164,16 @@ export const BloodBank = model('BloodBank', {
   location: point,
   phone: { type: String, default: '' },
   hours: { type: String, default: 'Open 24 hours' },
-  /** Units per blood group, e.g. { 'A+': 12 }. Blood banks update this themselves from Phase 9. */
+  /** Units per blood group, e.g. { 'A+': 12 }. Blood banks update this themselves from their panel (/blood-bank). */
   stock: { type: Map, of: Number, default: {} },
+  /** Taking new requests right now (the panel's availability switch). Off = shown, but requests are refused. */
+  accepting: { type: Boolean, default: true },
+  components: { type: [String], default: [] },
+  pincode: { type: String, default: '' },
+  serviceRadiusKm: { type: Number, default: 0 },
+  stockUpdatedAt: Date,
+  /** The registered partner that runs this bank from the Blood Bank panel (empty = managed by Lifeline staff). */
+  partner: { type: mongoose.Schema.Types.ObjectId, ref: 'Partner', default: null },
 })
 
 /** Partner laboratories that process home-collected samples (Phase 10). */

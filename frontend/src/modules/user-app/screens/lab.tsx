@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, TextInput, View } from '@/modules/app-kit/rn';
 import { Check, Clock, Download, Droplet, FileText, FlaskConical, Search, Share2, Trash2, Utensils } from 'lucide-react';
 import T from '../components/T';
@@ -10,18 +10,35 @@ import { images, labItems, labSlots, nextDays } from '../data/catalog';
 import { useStore } from '../store/AppStore';
 import { rupees } from '../utils/format';
 import { LAB_STEP, labApi, localDay, type LabBooking, type LabTotals } from '../api/phase9';
-import { currentLocation } from '../api/ambulance';
 import { payForBooking } from '../api/payments';
 import { ApiError } from '../api/client';
 import { useCatalogVersion } from '../api/catalog';
 
 const S = service.lab;
 
+/** One booking = one lab: adding a test from another lab offers to replace the cart. */
+function useAddToCart() {
+  const { labCart, toggleLab, clearLabCart } = useStore();
+  return (id: string) => {
+    if (labCart.includes(id)) return toggleLab(id);
+    const item = labItems.find((x) => x.id === id);
+    const other = labCart.map((c) => labItems.find((x) => x.id === c)).find((x) => x && (x.labId || '') !== (item?.labId || ''));
+    if (!other) return toggleLab(id);
+    Alert.alert('Tests from another lab', `Your cart has tests from ${other.labName || 'Lifeline 360 partner labs'}. One booking can be from one lab only — replace them with ${item?.labName || 'Lifeline 360 partner labs'}?`, [
+      { text: 'Keep cart', style: 'cancel' },
+      { text: 'Replace', onPress: () => { clearLabCart(); toggleLab(id); } },
+    ]);
+  };
+}
+
+export const labBy = (l: { labName?: string }) => (l.labName ? `by ${l.labName}` : 'by Lifeline 360 partner labs');
+
 function AddToggle({ id }: { id: string }) {
-  const { labCart, toggleLab } = useStore();
+  const { labCart } = useStore();
+  const add = useAddToCart();
   const on = labCart.includes(id);
   return (
-    <Pressable onPress={() => toggleLab(id)} style={{ height: 34, paddingHorizontal: 14, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.teal, backgroundColor: on ? colors.teal : colors.white, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+    <Pressable onPress={() => add(id)} style={{ height: 34, paddingHorizontal: 14, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.teal, backgroundColor: on ? colors.teal : colors.white, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
       {on ? <Check size={14} color={colors.white} strokeWidth={3} /> : null}
       <T w="bold" size={13} color={on ? colors.white : colors.teal}>{on ? 'Added' : 'Add'}</T>
     </Pressable>
@@ -72,6 +89,7 @@ export function LabHomeScreen({ navigation }: any) {
                 <T w="bold" size={15} style={{ flex: 1 }}>{l.name}</T>
                 {l.kind === 'package' ? <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, backgroundColor: S.bg }}><T w="bold" size={11} color={S.text}>{l.tests} tests</T></View> : null}
               </View>
+              <T size={12} w="semibold" color={S.text} numberOfLines={1}>{labBy(l)}</T>
               <View style={{ flexDirection: 'row', gap: 14 }}>
                 <Meta icon={<Clock size={13} color={colors.muted} />} text={l.tat} />
                 <Meta icon={<Utensils size={13} color={colors.muted} />} text={l.prep} />
@@ -115,7 +133,8 @@ function Meta({ icon, text }: { icon: React.ReactNode; text: string }) {
 export function LabTestDetailScreen({ navigation, route }: any) {
   const catalogVersion = useCatalogVersion();
   const l = labItems.find((x) => x.id === route.params.id)!;
-  const { labCart, toggleLab } = useStore();
+  const { labCart } = useStore();
+  const add = useAddToCart();
   const on = labCart.includes(l.id);
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -124,6 +143,7 @@ export function LabTestDetailScreen({ navigation, route }: any) {
         <Section>
           <T w="extrabold" size={20}>{l.name}</T>
           <T size={13} color={colors.ink2} style={{ marginTop: 4 }}>{l.kind === 'package' ? `Includes ${l.tests} tests` : 'Single test'}</T>
+          <T size={13} w="semibold" color={S.text} style={{ marginTop: 2 }}>{labBy(l)}</T>
           <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 10 }}>
             <T w="extrabold" size={22}>{rupees(l.price)}</T>
             <T size={13} color={colors.muted} style={{ textDecorationLine: 'line-through' }}>{rupees(l.mrp)}</T>
@@ -150,8 +170,8 @@ export function LabTestDetailScreen({ navigation, route }: any) {
         </Section>
       </ScrollView>
       <BottomBar>
-        <Button title={on ? 'Remove' : 'Add to cart'} variant={on ? 'ghost' : 'outline'} style={{ flex: 1 }} onPress={() => toggleLab(l.id)} />
-        <Button title="Book now" style={{ flex: 1 }} onPress={() => { if (!on) toggleLab(l.id); navigation.navigate('LabSchedule'); }} />
+        <Button title={on ? 'Remove' : 'Add to cart'} variant={on ? 'ghost' : 'outline'} style={{ flex: 1 }} onPress={() => add(l.id)} />
+        <Button title="Book now" style={{ flex: 1 }} onPress={() => { if (!on) add(l.id); navigation.navigate('LabSchedule'); }} />
       </BottomBar>
     </View>
   );
@@ -183,11 +203,12 @@ export function LabScheduleScreen({ navigation }: any) {
   const [patient, setPatient] = useState('Self');
   const date = localDay(days[day].date);
   const codes = items.map((x) => x.id).join(',');
+  const labId = items[0]?.labId || '';
   useEffect(() => {
     setSlots(null);
     setSlot(null);
-    labApi.slots(date).then(setSlots).catch(() => setSlots([]));
-  }, [date]);
+    labApi.slots(date, labId).then(setSlots).catch(() => setSlots([]));
+  }, [date, labId]);
   useEffect(() => {
     if (codes) labApi.price(codes.split(',')).then(setTotals).catch(() => setTotals(null));
   }, [codes]);
@@ -217,7 +238,9 @@ export function LabScheduleScreen({ navigation }: any) {
     const person = patient === 'Self' ? { name: user?.name || 'Self', relation: 'Self' } : family.find((f) => f.name === patient);
     setPlacing(true);
     try {
-      const location = await currentLocation();
+      // The chosen address's own point (the server geocodes the address when there is none) — not the phone's GPS,
+      // which is wrong when ordering for another address.
+      const location = addr.location ?? null;
       const b = await labApi.create({
         items: items.map((x) => x.id),
         slotDate: date,
@@ -243,7 +266,7 @@ export function LabScheduleScreen({ navigation }: any) {
     } catch (e) {
       const fe = e instanceof ApiError ? (e as any).fieldErrors : null;
       Alert.alert('Couldn’t book', (fe && (Object.values(fe)[0] as string)) || (e as Error).message);
-      if (fe?.slot) labApi.slots(date).then(setSlots).catch(() => undefined);
+      if (fe?.slot) labApi.slots(date, labId).then(setSlots).catch(() => undefined);
     } finally {
       setPlacing(false);
     }
@@ -416,23 +439,40 @@ export function LabTrackingScreen({ route }: any) {
   const [b, setB] = useState<LabBooking | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const lastStatus = useRef<string | null>(null);
+  const terminalRef = useRef(false);
 
   const apply = useCallback(
     (next: LabBooking) => {
-      setB((prev) => {
-        if (prev && prev.status !== next.status && ['agent_assigned', 'sample_collected', 'report_ready'].includes(next.status)) {
-          notify({ title: LAB_STEP[next.status].title, text: next.code, service: 'lab' });
-        }
-        return next;
-      });
+      if (lastStatus.current && lastStatus.current !== next.status && ['agent_assigned', 'sample_collected', 'report_ready'].includes(next.status)) {
+        notify({ title: LAB_STEP[next.status].title, text: next.code, service: 'lab' });
+      }
+      lastStatus.current = next.status;
+      terminalRef.current = ['report_ready', 'cancelled'].includes(next.status);
+      setB(next);
       updateBooking(next.id, { status: LAB_STEP[next.status].badge, amount: next.totals.total });
     },
     [notify, updateBooking],
   );
-  const load = useCallback(() => labApi.get(id).then(apply).then(() => setError('')).catch((e) => setError(e.message)), [id, apply]);
+  const load = useCallback(
+    () =>
+      labApi
+        .get(id)
+        .then(apply)
+        .then(() => setError(''))
+        .catch((e) => {
+          if (e instanceof ApiError && (e.status === 401 || e.status === 404)) terminalRef.current = true;
+          setError(e.message);
+        }),
+    [id, apply],
+  );
   useEffect(() => {
+    terminalRef.current = false;
+    lastStatus.current = null;
     load();
-    const t = setInterval(load, 15000);
+    const t = setInterval(() => {
+      if (!terminalRef.current) load();
+    }, 15000);
     return () => clearInterval(t);
   }, [load]);
 

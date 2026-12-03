@@ -8,19 +8,35 @@ export const cartSchema = z.object({
   items: z.array(cartItem).min(1, 'Your cart is empty').max(50, 'Too many items in one order'),
 })
 
-export const createMedicineOrderSchema = cartSchema.extend({
+/** Where the customer wants delivery (GPS and/or city + pincode), and optionally which medicines to check. */
+export const availabilitySchema = z.object({
   address: z.object({
-    label: z.string().trim().max(40).default(''),
-    line: z.string({ error: 'Enter the delivery address' }).trim().min(5, 'Enter the delivery address').max(300),
-    area: z.string().trim().max(100).default(''),
-    city: z.string({ error: 'Enter the city' }).trim().min(2, 'Enter the city').max(80),
-    pincode: z.string().trim().regex(/^(\d{6})?$/, 'Pincode is 6 digits').default(''),
+    city: z.string().trim().max(80).default(''),
+    pincode: z.string().trim().max(6).default(''),
     location: z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) }).optional(),
   }),
-  paymentMethod: z.enum(['cod', 'online']).default('cod'),
-  prescriptionFileId: objectId.optional(),
-  prescriptionNote: z.string().trim().max(300).optional(),
+  items: z.array(z.string().trim().min(1).max(60)).max(500).optional(),
 })
+
+export const createMedicineOrderSchema = z
+  .object({
+    items: z.array(cartItem).max(50, 'Too many items in one order').default([]),
+    address: z.object({
+      label: z.string().trim().max(40).default(''),
+      line: z.string({ error: 'Enter the delivery address' }).trim().min(5, 'Enter the delivery address').max(300),
+      area: z.string().trim().max(100).default(''),
+      city: z.string({ error: 'Enter the city' }).trim().min(2, 'Enter the city').max(80),
+      pincode: z.string().trim().regex(/^(\d{6})?$/, 'Pincode is 6 digits').default(''),
+      location: z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) }).optional(),
+    }),
+    paymentMethod: z.enum(['cod', 'online']).default('cod'),
+    prescriptionFileId: objectId.optional(),
+    prescriptionNote: z.string().trim().max(300).optional(),
+  })
+  .refine((v) => v.items.length >= 1 || Boolean(v.prescriptionFileId), {
+    path: ['items'],
+    message: 'Add medicines or upload a prescription',
+  })
 
 export const quoteResponseSchema = z.object({ accept: z.boolean() })
 

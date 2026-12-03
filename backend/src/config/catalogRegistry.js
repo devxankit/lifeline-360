@@ -129,10 +129,17 @@ export const CATALOG = {
         preparation: text(120),
         includes: strings(100),
         homeCollection: z.boolean().default(true),
+        category: text(40),
       })
       .superRefine(priceNotAboveMrp),
+    searchFields: ['code', 'name', 'labName'],
+    filterFields: ['kind', 'category'],
+  },
+  'lab-categories': {
+    label: 'Lab test category',
+    Model: M.LabTestCategory,
+    schema: z.object({ ...common, name: required('the name', 80), description: text(200) }),
     searchFields: ['code', 'name'],
-    filterFields: ['kind'],
   },
   'lab-slots': {
     label: 'Collection slot',
@@ -219,6 +226,7 @@ export const CATALOG = {
       phone: text(40),
       hours: text(80),
       stock: z.record(z.enum(BLOOD_GROUPS), z.coerce.number().int().min(0).max(100000)).default({}),
+      accepting: z.boolean().optional(),
     }),
     searchFields: ['code', 'name', 'city', 'area'],
     filterFields: ['city'],

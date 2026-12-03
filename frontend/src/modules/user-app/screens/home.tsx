@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
 import { ArrowRight, Bell, Calendar, ChevronDown, ChevronRight, MapPin, Mic, Search, X } from 'lucide-react';
 import T from '../components/T';
 import { meApi } from '../api/me';
-import { AppBar, Avatar, EmptyState, ServiceBadge } from '../components/ui';
+import { AppBar, Avatar, EmptyState, SearchBox, SectionHeader, ServiceBadge } from '../components/ui';
 import { DuoIcon, Fade, LifelineMark, ProductThumb } from '../components/brand';
 import { colors, radius, service, shadow } from '../theme';
 import { doctors, images, labItems, medicines, medTint } from '../data/catalog';
@@ -32,31 +32,33 @@ export function HomeScreen({ navigation }: any) {
   const readyReport = bookings.find((b) => b.service === 'lab' && b.status === 'Report ready');
 
   const banners = [
-    { key: 'hero', img: images.heroCare, tint: '#CDEBE4', title: 'Care made', accent: 'simple', text: 'Doctors, medicines and lab tests, right at your doorstep.', cta: 'Explore services', go: () => navigation.navigate('FindDoctor', {}) },
-    { key: 'member', img: images.bannerFamily, tint: '#FFF0C7', title: 'One membership,', accent: 'whole family', text: 'Consultation, lab and priority benefits together.', cta: 'View plans', go: () => navigation.navigate('MembershipPlans') },
-    { key: 'lab', img: images.bannerLab, tint: '#DCEAF8', title: 'Lab tests', accent: 'at home', text: 'Sample pickup from home, digital reports in the app.', cta: 'Book a test', go: () => navigation.navigate('LabHome') },
+    { key: 'hero', img: images.heroCare, tint: '#D4EFE9', tint2: '#ECF8F5', title: 'Care made', accent: 'simple', text: 'Doctors, medicines and lab tests, right at your doorstep.', cta: 'Explore services', go: () => navigation.navigate('FindDoctor', {}) },
+    { key: 'member', img: images.bannerFamily, tint: '#FFEFC2', tint2: '#FFF8E4', title: 'One membership,', accent: 'whole family', text: 'Consultation, lab and priority benefits together.', cta: 'View plans', go: () => navigation.navigate('MembershipPlans') },
+    { key: 'lab', img: images.bannerLab, tint: '#D9E6FB', tint2: '#EEF4FD', title: 'Lab tests', accent: 'at home', text: 'Sample pickup from home, digital reports in the app.', cta: 'Book a test', go: () => navigation.navigate('LabHome') },
   ];
   const [slide, setSlide] = useState(0);
-  const cardW = W - 36;
+  const cardW = Math.min(W, 430) - 36;
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#F6F8F7' }}>
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
-        <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 360 }}>
-          <Fade color="#DDF1EC" to="#F6F8F7" direction="vertical" fromOpacity={1} toOpacity={1} />
+      <ScrollView contentContainerStyle={{ paddingBottom: 32 }} showsVerticalScrollIndicator={false}>
+        <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 380 }}>
+          <Fade color="#CDEDE6" to={colors.bg} direction="vertical" fromOpacity={1} toOpacity={1} />
         </View>
 
         <View style={{ paddingTop: insets.top + 10, paddingHorizontal: 18 }}>
           {/* Brand bar */}
-          <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <LifelineMark size={30} />
+          <View style={{ height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+              <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', ...shadow.card }}>
+                <LifelineMark size={28} />
+              </View>
               <View>
                 <T w="extrabold" size={17}>
                   Lifeline <T w="extrabold" size={17} color={colors.teal}>360</T>
                 </T>
-                <T w="bold" size={9} color={colors.ink2} style={{ letterSpacing: 2.2 }}>
+                <T w="bold" size={9} color={colors.muted} style={{ letterSpacing: 2.2 }}>
                   HEALTHCARE
                 </T>
               </View>
@@ -65,12 +67,12 @@ export function HomeScreen({ navigation }: any) {
               <Pressable
                 accessibilityLabel={`Notifications, ${unread} unread`}
                 onPress={() => navigation.navigate('Notifications')}
-                style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', ...shadow.card }}>
+                style={({ pressed }) => ({ width: 42, height: 42, borderRadius: 21, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1, ...shadow.card })}>
                 <Bell size={20} color={colors.ink} />
                 {unread ? <View style={{ position: 'absolute', top: 9, right: 10, width: 9, height: 9, borderRadius: 5, backgroundColor: colors.red, borderWidth: 2, borderColor: colors.white }} /> : null}
               </Pressable>
               <Pressable onPress={() => navigation.navigate('Profile')} accessibilityLabel="Profile">
-                <View style={{ borderWidth: 2, borderColor: colors.white, borderRadius: 22 }}>
+                <View style={{ borderWidth: 2, borderColor: colors.white, borderRadius: 23, ...shadow.card }}>
                   <Avatar name={user?.name || 'You'} size={40} tint={{ bg: colors.teal, fg: colors.white }} />
                 </View>
               </Pressable>
@@ -78,30 +80,30 @@ export function HomeScreen({ navigation }: any) {
           </View>
 
           {/* Greeting */}
-          <T w="extrabold" size={24} style={{ marginTop: 16 }}>
-            {greeting()}, {firstName(user?.name)}
+          <T w="extrabold" size={25} lh={31} style={{ marginTop: 18 }}>
+            {greeting()}, <T w="extrabold" size={25} color={colors.teal}>{firstName(user?.name)}</T>
           </T>
-          <Pressable onPress={() => navigation.navigate('Addresses', { select: true })} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4, alignSelf: 'flex-start' }}>
-            <MapPin size={15} color={colors.teal} />
-            <T w="semibold" size={13} color={colors.ink2}>
+          <Pressable
+            onPress={() => navigation.navigate('Addresses', { select: true })}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8, alignSelf: 'flex-start', height: 30, paddingHorizontal: 10, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.75)' }}>
+            <MapPin size={14} color={colors.teal} strokeWidth={2.4} />
+            <T w="semibold" size={12.5} color={colors.ink2} numberOfLines={1} style={{ maxWidth: 240 }}>
               {address ? `${address.area}, ${address.city}` : 'Add your address'}
             </T>
             <ChevronDown size={14} color={colors.ink2} />
           </Pressable>
 
           {/* Search */}
-          <Pressable
+          <SearchBox
+            placeholder="Search doctors, medicines or tests"
             onPress={() => navigation.navigate('Search')}
-            style={{ marginTop: 14, height: 50, borderRadius: 14, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 6, gap: 10, ...shadow.raised }}>
-            <Search size={19} color={colors.muted} />
-            <T size={14} color={colors.faint} style={{ flex: 1 }}>
-              Search doctors, medicines or tests
-            </T>
-            <View style={{ width: 1, height: 22, backgroundColor: colors.line }} />
-            <View style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}>
-              <Mic size={19} color={colors.teal} />
-            </View>
-          </Pressable>
+            style={{ marginTop: 16, height: 52, ...shadow.raised }}
+            right={
+              <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: colors.tealTint, alignItems: 'center', justifyContent: 'center' }}>
+                <Mic size={18} color={colors.teal} />
+              </View>
+            }
+          />
         </View>
 
         {/* Hero carousel */}
@@ -111,23 +113,24 @@ export function HomeScreen({ navigation }: any) {
           snapToInterval={cardW + 10}
           decelerationRate="fast"
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 18, gap: 10, marginTop: 16 }}
+          contentContainerStyle={{ paddingHorizontal: 18, gap: 10, marginTop: 18 }}
           keyExtractor={(b) => b.key}
           onMomentumScrollEnd={(e) => setSlide(Math.round(e.nativeEvent.contentOffset.x / (cardW + 10)))}
           renderItem={({ item }) => (
-            <Pressable onPress={item.go} style={{ width: cardW, height: 146, borderRadius: 20, overflow: 'hidden', backgroundColor: item.tint }}>
-              <Image source={item.img} style={{ position: 'absolute', right: 0, top: 0, width: '64%', height: '100%' }} resizeMode="cover" />
-              <Fade color={item.tint} stops={[0.38, 0.74]} />
-              <View style={{ position: 'absolute', left: 16, top: 16, bottom: 16, width: 176, justifyContent: 'space-between' }}>
-                <View style={{ gap: 5 }}>
-                  <T w="extrabold" size={21} color={colors.tealDeep} lh={24}>
-                    {item.title} <T w="extrabold" size={21} color={colors.teal}>{item.accent}</T>
+            <Pressable onPress={item.go} accessibilityRole="button" accessibilityLabel={item.cta} style={{ width: cardW, height: 158, borderRadius: radius.xl, overflow: 'hidden', backgroundColor: item.tint, ...shadow.card }}>
+              <Fade color={item.tint2} to={item.tint} fromOpacity={1} toOpacity={1} />
+              <Image source={item.img} style={{ position: 'absolute', right: 0, top: 0, width: '60%', height: '100%' }} resizeMode="cover" />
+              <Fade color={item.tint2} stops={[0.38, 0.72]} />
+              <View style={{ position: 'absolute', left: 18, top: 18, bottom: 18, width: 180, justifyContent: 'space-between' }}>
+                <View style={{ gap: 6 }}>
+                  <T w="extrabold" size={22} color={colors.tealDeep} lh={26}>
+                    {item.title} <T w="extrabold" size={22} color={colors.teal}>{item.accent}</T>
                   </T>
-                  <T size={12} color="#2F4D4B" lh={17}>
+                  <T size={12} color={colors.ink2} lh={17}>
                     {item.text}
                   </T>
                 </View>
-                <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingHorizontal: 12, borderRadius: 10, backgroundColor: colors.teal }}>
+                <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, height: 36, paddingHorizontal: 14, borderRadius: 12, backgroundColor: colors.teal, ...shadow.card }}>
                   <T w="bold" size={12} color={colors.white}>
                     {item.cta}
                   </T>
@@ -137,15 +140,16 @@ export function HomeScreen({ navigation }: any) {
             </Pressable>
           )}
         />
-        <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 5, marginTop: 8 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 5, marginTop: 10 }}>
           {banners.map((b, k) => (
-            <View key={b.key} style={{ width: k === slide ? 16 : 5, height: 5, borderRadius: 3, backgroundColor: k === slide ? colors.teal : '#C5CFCC' }} />
+            <View key={b.key} style={{ width: k === slide ? 18 : 6, height: 6, borderRadius: 3, backgroundColor: k === slide ? colors.teal : '#C9D6D3' }} />
           ))}
         </View>
 
         <View style={{ paddingHorizontal: 18 }}>
           {/* Main services */}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 }}>
+          <SectionHeader title="Our services" style={{ marginTop: 18 }} />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12, marginTop: 12 }}>
             {serviceOn('doctor') ? <PhotoService title="Consult a doctor" sub="Clinic or video" img={images.svcDoctor} k="doctor" onPress={() => navigation.navigate('FindDoctor', {})} /> : null}
             {serviceOn('medicine') ? <PhotoService title="Order medicines" sub="Upload prescription" img={images.svcMeds} k="medicine" onPress={() => navigation.navigate('MedicineStore')} /> : null}
             {serviceOn('lab') ? <PhotoService title="Lab tests" sub="Sample pickup at home" img={images.svcLab} k="lab" onPress={() => navigation.navigate('LabHome')} /> : null}
@@ -153,45 +157,36 @@ export function HomeScreen({ navigation }: any) {
           </View>
 
           {/* Quick services */}
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 12, padding: 10, borderRadius: radius.xl, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, ...shadow.card }}>
             {serviceOn('ambulance') ? <QuickTile label="Ambulance" icon="ambulance" emergency onPress={() => navigation.navigate('AmbulanceBook')} /> : null}
             {serviceOn('blood') ? <QuickTile label="Blood bank" icon="blood" onPress={() => navigation.navigate('BloodRequest')} /> : null}
-            <QuickTile label="Reports" icon="report" onPress={() => navigation.navigate('Health')} />
+            <QuickTile label="Health records" icon="report" onPress={() => navigation.navigate('Health')} />
             {serviceOn('membership') ? <QuickTile label="Membership" icon="membership" onPress={() => navigation.navigate('Membership')} /> : null}
           </View>
 
           {/* Upcoming */}
           {upcoming && upcomingDoc ? (
             <>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 22 }}>
-                <T w="bold" size={16}>
-                  Upcoming appointment
-                </T>
-                <Pressable onPress={() => navigation.navigate('Bookings')}>
-                  <T w="bold" size={13} color={colors.teal}>
-                    View all
-                  </T>
-                </Pressable>
-              </View>
+              <SectionHeader title="Upcoming appointment" action="View all" onAction={() => navigation.navigate('Bookings')} style={{ marginTop: 24 }} />
               <Pressable
                 onPress={() => navigation.navigate('AppointmentDetail', { id: upcoming.id })}
-                style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, backgroundColor: colors.white, borderWidth: 1, borderColor: '#E6EBE9' }}>
+                style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: radius.lg, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, ...shadow.card }}>
                 <Avatar source={upcomingDoc.photo} name={upcomingDoc.name} size={58} rounded="md" />
                 <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                    <Calendar size={13} color={colors.teal} strokeWidth={2.4} />
-                    <T w="bold" size={12} color={colors.teal}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: colors.tealTint }}>
+                    <Calendar size={12} color={colors.teal} strokeWidth={2.4} />
+                    <T w="bold" size={11.5} color={colors.tealDark}>
                       {upcoming.when}
                     </T>
                   </View>
-                  <T w="bold" size={15} style={{ marginTop: 3 }}>
+                  <T w="bold" size={15} style={{ marginTop: 5 }}>
                     {upcomingDoc.name}
                   </T>
                   <T size={12} color={colors.muted} numberOfLines={1} style={{ marginTop: 2 }}>
                     {upcomingDoc.role} · {upcoming.meta.mode === 'video' ? 'Video consultation' : upcomingDoc.clinic}
                   </T>
                 </View>
-                <View style={{ width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: '#E6EBE9', alignItems: 'center', justifyContent: 'center' }}>
+                <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: colors.surface2, alignItems: 'center', justifyContent: 'center' }}>
                   <ChevronRight size={16} color={colors.ink} />
                 </View>
               </Pressable>
@@ -202,52 +197,55 @@ export function HomeScreen({ navigation }: any) {
           {activeOrder || readyReport ? (
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
               {activeOrder ? (
-                <Pressable onPress={() => navigation.navigate('OrderTracking', { id: activeOrder.id })} style={{ flex: 1, borderRadius: 18, backgroundColor: '#EAF7F0', padding: 14, gap: 8 }}>
-                  <T w="bold" size={13}>
-                    Medicine order
-                  </T>
-                  <T w="semibold" size={12} color={colors.greenText}>
+                <Pressable onPress={() => navigation.navigate('OrderTracking', { id: activeOrder.id })} style={{ flex: 1, borderRadius: radius.lg, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, padding: 14, gap: 8, ...shadow.card }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.blue }} />
+                    <T w="bold" size={13}>
+                      Medicine order
+                    </T>
+                  </View>
+                  <T w="semibold" size={12} color={colors.blue}>
                     {activeOrder.status}
                   </T>
-                  <View style={{ height: 5, borderRadius: 3, backgroundColor: '#CDEBDB' }}>
-                    <View style={{ width: `${Math.min(100, ((activeOrder.meta.step ?? 1) / 4) * 100)}%`, height: 5, borderRadius: 3, backgroundColor: colors.green }} />
+                  <View style={{ height: 6, borderRadius: 3, backgroundColor: service.medicine.bg }}>
+                    <View style={{ width: `${Math.min(100, ((activeOrder.meta.step ?? 1) / 4) * 100)}%`, height: 6, borderRadius: 3, backgroundColor: colors.blue }} />
                   </View>
                 </Pressable>
               ) : null}
               {readyReport ? (
-                <Pressable onPress={() => navigation.navigate('ReportView', { id: readyReport.id })} style={{ flex: 1, borderRadius: 18, backgroundColor: '#EAF3FC', padding: 14, gap: 8 }}>
-                  <T w="bold" size={13}>
-                    {readyReport.title}
-                  </T>
-                  <T w="semibold" size={12} color={colors.skyText}>
+                <Pressable onPress={() => navigation.navigate('ReportView', { id: readyReport.id })} style={{ flex: 1, borderRadius: radius.lg, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, padding: 14, gap: 8, ...shadow.card }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.green }} />
+                    <T w="bold" size={13} numberOfLines={1} style={{ flex: 1 }}>
+                      {readyReport.title}
+                    </T>
+                  </View>
+                  <T w="semibold" size={12} color={colors.greenText}>
                     Report ready
                   </T>
-                  <T w="bold" size={12} color={colors.skyText} style={{ textDecorationLine: 'underline' }}>
-                    View report
-                  </T>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <T w="bold" size={12} color={colors.teal}>
+                      View report
+                    </T>
+                    <ArrowRight size={12} color={colors.teal} strokeWidth={2.6} />
+                  </View>
                 </Pressable>
               ) : null}
             </View>
           ) : null}
 
           {/* Popular checkups */}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 22 }}>
-            <T w="bold" size={16}>
-              Popular health checkups
-            </T>
-            <Pressable onPress={() => navigation.navigate('LabHome')}>
-              <T w="bold" size={13} color={colors.teal}>
-                See all
-              </T>
-            </Pressable>
-          </View>
+          <SectionHeader title="Popular health checkups" action="See all" onAction={() => navigation.navigate('LabHome')} style={{ marginTop: 24 }} />
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 18, gap: 10, marginTop: 10 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 18, gap: 10, paddingTop: 12, paddingBottom: 6 }}>
           {labItems
             .filter((l) => l.kind === 'package')
             .map((p) => (
-              <Pressable key={p.id} onPress={() => navigation.navigate('LabTestDetail', { id: p.id })} style={{ width: 200, borderRadius: 16, backgroundColor: colors.white, borderWidth: 1, borderColor: '#E6EBE9', padding: 12, gap: 6 }}>
-                <T w="bold" size={14}>
+              <Pressable key={p.id} onPress={() => navigation.navigate('LabTestDetail', { id: p.id })} style={{ width: 210, borderRadius: radius.lg, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line, padding: 14, gap: 6, ...shadow.card }}>
+                <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: service.lab.bg, alignItems: 'center', justifyContent: 'center', marginBottom: 2 }}>
+                  <DuoIcon name="report" size={22} />
+                </View>
+                <T w="bold" size={14} numberOfLines={1}>
                   {p.name}
                 </T>
                 <T size={12} color={colors.muted}>
@@ -257,9 +255,11 @@ export function HomeScreen({ navigation }: any) {
                   <T w="extrabold" size={16}>
                     {rupees(p.price)}
                   </T>
-                  <T size={12} color={colors.muted} style={{ textDecorationLine: 'line-through' }}>
-                    {rupees(p.mrp)}
-                  </T>
+                  {p.mrp > p.price ? (
+                    <T size={12} color={colors.muted} style={{ textDecorationLine: 'line-through' }}>
+                      {rupees(p.mrp)}
+                    </T>
+                  ) : null}
                 </View>
               </Pressable>
             ))}
@@ -272,25 +272,37 @@ export function HomeScreen({ navigation }: any) {
 function PhotoService({ title, sub, img, k, onPress }: { title: string; sub: string; img: ImageSourcePropType; k: 'doctor' | 'medicine' | 'lab' | 'nursing'; onPress: () => void }) {
   const s = service[k];
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={title} style={({ pressed }) => ({ width: (W - 46) / 2, height: 100, borderRadius: 16, overflow: 'hidden', backgroundColor: s.bg, opacity: pressed ? 0.9 : 1 })}>
-      <Image source={img} style={{ position: 'absolute', right: 0, top: 0, width: '54%', height: '100%' }} resizeMode="cover" />
-      <Fade color={s.bg} stops={[0.42, 0.76]} />
-      <View style={{ position: 'absolute', left: 12, top: 12, bottom: 12, width: 96, justifyContent: 'space-between' }}>
-        <View style={{ gap: 3 }}>
-          <T w="extrabold" size={14} color={s.text} lh={17}>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      style={({ pressed }) => ({ width: '48.4%', height: 122, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: s.bg, borderWidth: 1, borderColor: colors.white, opacity: pressed ? 0.9 : 1, ...shadow.card })}>
+      <Image source={img} style={{ position: 'absolute', right: 0, top: 0, width: '56%', height: '100%' }} resizeMode="cover" />
+      <Fade color={s.bg} stops={[0.4, 0.76]} />
+      <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, backgroundColor: s.fg }} />
+      <View style={{ position: 'absolute', left: 14, top: 14, bottom: 14, width: 100, justifyContent: 'space-between' }}>
+        <View style={{ gap: 4 }}>
+          <T w="extrabold" size={14.5} color={s.text} lh={18}>
             {title}
           </T>
-          <T w="semibold" size={11} color={s.text} style={{ opacity: 0.8 }} lh={14}>
+          <T w="semibold" size={11} color={s.text} style={{ opacity: 0.75 }} lh={14}>
             {sub}
           </T>
         </View>
-        <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: s.fg, alignItems: 'center', justifyContent: 'center' }}>
-          <ArrowRight size={12} color={colors.white} strokeWidth={3} />
+        <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: s.fg, alignItems: 'center', justifyContent: 'center' }}>
+          <ArrowRight size={13} color={colors.white} strokeWidth={3} />
         </View>
       </View>
     </Pressable>
   );
 }
+
+const QUICK_BG: Record<'ambulance' | 'blood' | 'report' | 'membership', string> = {
+  ambulance: service.ambulance.bg,
+  blood: service.blood.bg,
+  report: service.lab.bg,
+  membership: service.membership.bg,
+};
 
 function QuickTile({ label, icon, emergency, onPress }: { label: string; icon: 'ambulance' | 'blood' | 'report' | 'membership'; emergency?: boolean; onPress: () => void }) {
   return (
@@ -300,25 +312,24 @@ function QuickTile({ label, icon, emergency, onPress }: { label: string; icon: '
       accessibilityLabel={label}
       style={({ pressed }) => ({
         flex: 1,
-        height: 78,
-        borderRadius: 16,
-        backgroundColor: emergency ? '#FFF1F1' : colors.white,
-        borderWidth: 1,
-        borderColor: emergency ? '#F7D0D2' : '#E6EBE9',
+        paddingVertical: 8,
+        borderRadius: radius.md,
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 6,
-        opacity: pressed ? 0.85 : 1,
+        gap: 7,
+        opacity: pressed ? 0.75 : 1,
       })}>
-      {emergency ? (
-        <View style={{ position: 'absolute', top: -7, right: -3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 99, backgroundColor: colors.red, borderWidth: 2, borderColor: '#F6F8F7' }}>
-          <T w="extrabold" size={9.5} color={colors.white}>
-            24/7
-          </T>
-        </View>
-      ) : null}
-      <DuoIcon name={icon} size={30} />
-      <T w={emergency ? 'bold' : 'semibold'} size={11.5} color={emergency ? colors.redText : colors.ink}>
+      <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: QUICK_BG[icon], alignItems: 'center', justifyContent: 'center' }}>
+        <DuoIcon name={icon} size={28} />
+        {emergency ? (
+          <View style={{ position: 'absolute', top: -6, right: -10, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 99, backgroundColor: colors.red, borderWidth: 2, borderColor: colors.white }}>
+            <T w="extrabold" size={9} color={colors.white}>
+              24/7
+            </T>
+          </View>
+        ) : null}
+      </View>
+      <T w={emergency ? 'bold' : 'semibold'} size={11} color={emergency ? colors.redText : colors.ink} center numberOfLines={2} lh={14}>
         {label}
       </T>
     </Pressable>
@@ -332,32 +343,35 @@ const OPEN_ROUTE: Record<string, string> = { medicine: 'OrderTracking', nursing:
 
 /** Server inbox → the phone's list (the badge on Home reads it). */
 export function useInboxSync() {
-  const { setNotices } = useStore();
+  const { user, setNotices } = useStore();
   return React.useCallback(
-    () =>
-      meApi
+    () => {
+      if (!user) return Promise.resolve();
+      return meApi
         .notifications()
         .then((r) =>
           setNotices(
             r.data.map((n) => ({ id: n.id, title: n.title, text: n.body, at: Date.parse(n.createdAt), read: n.read, service: SERVICE_KEYS.includes(n.service) ? (n.service as any) : undefined, ref: n.ref })),
           ),
         )
-        .catch(() => undefined),
-    [setNotices],
+        .catch(() => undefined);
+    },
+    [user, setNotices],
   );
 }
 
 export function NotificationsScreen({ navigation }: any) {
-  const { notices, markNoticesRead } = useStore();
+  const { user, notices, markNoticesRead } = useStore();
   const sync = useInboxSync();
   React.useEffect(() => {
+    if (!user) return;
     sync().then(() => {
       // Seen: mark read on the server, then locally after a moment so the dots are visible first.
       meApi.markRead().catch(() => undefined);
     });
     const t = setTimeout(markNoticesRead, 1500);
     return () => clearTimeout(t);
-  }, [markNoticesRead, sync]);
+  }, [user, markNoticesRead, sync]);
   const open = (n: (typeof notices)[number]) => {
     const route = n.ref && OPEN_ROUTE[n.ref.type];
     if (route && n.ref) navigation.navigate(route, { id: n.ref.id });

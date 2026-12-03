@@ -59,17 +59,19 @@ r = await j('POST', '/app/ambulance/estimate', { hospital: 'kalindi-care', picku
 ok('estimate: distance + fares per type', r.b.data?.distanceKm > 5 && r.b.data.types.some((t) => t.id === 'als' && t.estimate >= t.min && t.estimate <= t.max), r.b)
 r = await j('POST', '/app/ambulance/bookings', { ambulanceType: 'als', hospital: 'kalindi-care', pickup: { address: 'Block A, Connaught Place', location: PICKUP }, patient: { name: 'Ravi Kumar', age: 64, gender: 'Male', condition: 'Chest pain' } }, CT)
 ok('booking created (searching)', r.s === 201 && r.b.data.status === 'searching' && /^LL-A-\d{5}$/.test(r.b.data.code), r.b)
+ok('booking has the pickup → hospital route (road or estimate)', r.b.data.tripRoute?.distanceMeters > 1000 && r.b.data.tripRoute.durationSec > 0 && r.b.data.distanceKm > 1, r.b.data.tripRoute)
 const bid = r.b.data.id
 r = await j('POST', '/app/ambulance/bookings', { ambulanceType: 'als', hospital: 'kalindi-care', pickup: { address: 'Somewhere else 12', location: PICKUP } }, CT); ok('second active booking refused', r.s === 409 && r.b.code === 'ACTIVE_BOOKING')
 const watch = await custSock.s.emitWithAck('booking:watch', bid); ok('customer may watch own booking', watch.ok === true)
 
 // nearest gets the offer; BLS driver never does
 let offer = await D.near.sock.waitFor('offer:new', (o) => o.id === bid)
-ok('nearest ALS driver offered first', offer.offer.distanceToPickupKm < 1 && offer.offer.seconds === 10 && offer.fare.driverShare > 0 && offer.patient.condition === 'Chest pain', offer)
+// Offer distances are by road when Google is configured (straight line otherwise), so bounds allow for detours.
+ok('nearest ALS driver offered first', offer.offer.distanceToPickupKm < 2.5 && offer.offer.seconds === 10 && offer.fare.driverShare > 0 && offer.patient.condition === 'Chest pain', offer)
 ok('driver offer hides customer phone', !JSON.stringify(offer).includes('9811111111'))
 r = await j('POST', `/driver/offers/${bid}/accept`, null, T(D.mid.token)); ok('another driver cannot accept', r.s === 409 && r.b.code === 'OFFER_GONE')
 r = await j('POST', `/driver/offers/${bid}/decline`, { reason: 'Stuck in traffic' }, T(D.near.token)); ok('nearest declines', r.s === 200)
-offer = await D.mid.sock.waitFor('offer:new', (o) => o.id === bid); ok('next nearest offered after decline', offer.offer.distanceToPickupKm > 1 && offer.offer.distanceToPickupKm < 4, offer.offer)
+offer = await D.mid.sock.waitFor('offer:new', (o) => o.id === bid); ok('next nearest offered after decline', offer.offer.distanceToPickupKm > 1 && offer.offer.distanceToPickupKm < 7, offer.offer)
 // mid lets it time out (10 s)
 const t0 = Date.now()
 offer = await D.far.sock.waitFor('offer:new', (o) => o.id === bid, 15000)
@@ -81,11 +83,14 @@ r = await j('POST', `/driver/offers/${bid}/accept`, null, T(D.far.token)); ok('f
 const upd = await custSock.waitFor('booking:update', (b) => b.id === bid && b.status === 'accepted')
 ok('customer told: driver assigned (name + plate, no phone)', upd.driver?.name === 'Chand Far' && upd.driver.plate === 'DL01AA0003' && !JSON.stringify(upd).includes('+91980'), upd.driver)
 r = await j('POST', '/driver/status', { online: false }, T(D.far.token)); ok('cannot go offline mid-trip', r.s === 409 && r.b.code === 'ON_TRIP')
+const toPickup = await custSock.waitFor('booking:update', (b) => b.id === bid && b.liveRoute?.leg === 'to_pickup')
+ok('live route driver → pickup sent after accept', toPickup.liveRoute.distanceMeters > 0 && toPickup.eta?.minutes > 0, toPickup.liveRoute)
 
 // live location to customer (socket path)
 const ack = await D.far.sock.s.emitWithAck('driver:location', { lat: 28.66, lng: 77.24 })
 ok('driver location over socket', ack.ok === true, ack)
-const loc = await custSock.waitFor('driver:location'); ok('customer gets driver position + ETA', loc.lat === 28.66 && loc.etaMinutes > 0, loc)
+const loc = await custSock.waitFor('driver:location'); ok('customer gets driver position + ETA', loc.lat === 28.66 && loc.etaMinutes > 0 && loc.leg === 'to_pickup', loc)
+const prog = await D.far.sock.waitFor('trip:progress', (p) => p.id === bid); ok('driver gets their own road ETA', prog.etaMinutes > 0 && prog.distanceKm > 0, prog)
 
 // another customer cannot follow this trip
 const other = await signIn('9822222222', 'user'); const otherSock = phone(other.accessToken, 'other'); await otherSock.ready
@@ -94,8 +99,10 @@ r = await j('GET', `/app/ambulance/bookings/${bid}`, null, T(other.accessToken))
 
 // stages
 for (const st of ['arrived', 'on_board']) { r = await j('POST', `/driver/trips/${bid}/advance`, {}, T(D.far.token)); ok(`advance → ${st}`, r.b.data?.status === st, r.b) }
+const toHospital = await custSock.waitFor('booking:update', (b) => b.id === bid && b.status === 'on_board' && b.liveRoute?.leg === 'to_hospital')
+ok('live route switches to the hospital leg once on board', toHospital.liveRoute.distanceMeters > 0, toHospital.liveRoute)
 r = await j('POST', `/app/ambulance/bookings/${bid}/cancel`, { reason: 'changed mind' }, CT); ok('customer cannot cancel once patient on board', r.s === 409)
-r = await j('POST', `/driver/trips/${bid}/advance`, {}, T(D.far.token)); ok('advance → reached', r.b.data?.status === 'reached')
+r = await j('POST', `/driver/trips/${bid}/advance`, {}, T(D.far.token)); ok('advance → reached', r.b.data?.status === 'reached' && !r.b.data.liveRoute, r.b.data?.liveRoute)
 r = await j('POST', `/driver/trips/${bid}/advance`, { paymentCollected: true }, T(D.far.token)); ok('advance → completed with fare', r.b.data?.status === 'completed' && r.b.data.fare.driverShare > 0 && r.b.data.paymentCollected, r.b)
 r = await j('POST', `/driver/trips/${bid}/advance`, {}, T(D.far.token)); ok('cannot advance a closed trip', r.s === 409)
 r = await j('GET', '/driver/trips', null, T(D.far.token)); ok('driver trip history', r.b.data.length === 1 && r.b.data[0].code)

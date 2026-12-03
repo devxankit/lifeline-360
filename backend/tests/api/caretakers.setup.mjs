@@ -1,6 +1,6 @@
 // Approved caretakers for the nursing test.
 const mongoose = (await import('mongoose')).default
-const { default: User } = await import('../../src/models/auth/User.js')
+const { upsertAccount } = await import('../../src/models/auth/accounts.js')
 const { Partner } = await import('../../src/models/partners/index.js')
 await mongoose.connect(process.env.MONGODB_URI)
 const C = [
@@ -12,7 +12,7 @@ const C = [
   ['+919600000006', 'C6 Pending', { lat: 28.632, lng: 77.218 }, true, 'pending', [], {}],
 ]
 for (const [phone, name, location, available, status, services, availability] of C) {
-  const user = await User.findOneAndUpdate({ phone }, { $setOnInsert: { phone, name, roles: ['caretaker'] } }, { upsert: true, returnDocument: 'after' })
+  const user = await upsertAccount('caretaker', phone, { name })
   await Partner.findOneAndUpdate({ user: user._id, role: 'caretaker' }, { $set: { status, available, availability: { schedule: availability.schedule || {}, leaveDates: [] }, displayName: name, city: 'New Delhi', area: 'CP', profileCompleted: true, details: { title: 'Registered nurse (GNM)', experienceYears: 5, languages: ['Hindi', 'English'], services, location }, approvedAt: new Date() } }, { upsert: true })
 }
 console.log('caretakers ready')

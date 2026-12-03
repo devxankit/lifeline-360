@@ -177,6 +177,9 @@ export default function MobileNav({ open, onClose }) {
               <Button to="/#download" variant="outline" fullWidth onClick={onClose}>
                 Get the app
               </Button>
+              <Button to="/app" variant="ghost" fullWidth onClick={onClose}>
+                Log in or sign up
+              </Button>
               <div className="mt-1 flex flex-col gap-1.5 text-sm text-ink-600">
                 <a
                   href={siteConfig.contact.phoneHref}

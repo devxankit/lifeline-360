@@ -22,12 +22,13 @@ export default function TripCompleteModal() {
   if (!req) return null;
 
   const totalFare = req.estimatedFare;
-  const driverShare = driverShareOf(totalFare);
+  const driverShare = req.driverShare ?? driverShareOf(totalFare);
   const parts = fareBreakdown(totalFare);
 
-  const handleFinish = () => {
-    completeTrip(cashCollected, rating);
-    nav.reset({ index: 0, routes: [{ name: 'MainTabs' }] });
+  const handleFinish = async () => {
+    if (await completeTrip(cashCollected, rating)) {
+      nav.reset({ index: 0, routes: [{ name: 'MainTabs' }] });
+    }
   };
 
   return (

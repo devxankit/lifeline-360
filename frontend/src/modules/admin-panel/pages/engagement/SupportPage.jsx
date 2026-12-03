@@ -6,7 +6,7 @@ import { DataTable, SearchBox } from '../../components/common/DataTable'
 import { Alert, Badge, Btn, Field, Modal, PageHeader, Spinner, formatDateTime } from '../../components/common/ui'
 
 const STATUS = { open: ['Needs reply', 'amber'], waiting_customer: ['Waiting for customer', 'blue'], resolved: ['Resolved', 'green'], closed: ['Closed', 'gray'] }
-const APP = { user: 'Customer', driver: 'Driver', partner: 'Partner' }
+const APP = { user: 'Customer', driver: 'Driver', partner: 'Partner', bloodbank: 'Blood bank', lab: 'Laboratory' }
 
 /** Support desk: help requests from all three apps, as conversations. */
 export default function SupportPage() {

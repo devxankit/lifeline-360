@@ -21,27 +21,35 @@ export type AmbulanceBooking = {
   pickup: { address: string; landmark?: string; location?: LatLng };
   hospital: { code?: string; name: string; address?: string; location?: LatLng };
   distanceKm?: number;
+  /** Pickup → hospital by road. */
+  tripRoute?: RouteInfo | null;
+  /** The driver's current route (to the pickup, then to the hospital). */
+  liveRoute?: (RouteInfo & { leg: 'to_pickup' | 'to_hospital'; computedAt: string }) | null;
+  eta?: { minutes: number; distanceKm: number; at: string } | null;
   fare: { estimate: number; min: number; max: number; final?: number };
   patient: { name?: string; condition?: string };
   driver: { name: string; plate?: string; vehicleModel?: string } | null;
-  driverLocation: (LatLng & { at: string }) | null;
+  driverLocation: (LatLng & { heading?: number; at: string }) | null;
   payment: { status: 'due' | 'paid'; method?: 'online' | 'cash'; amount?: number; discount?: number } | null;
   cancelReason?: string;
   createdAt: string;
 };
 
 export type TypeEstimate = { id: string; name: string; short: string; note: string; estimate: number; min: number; max: number };
-export type DriverPosition = LatLng & { at: string; etaMinutes: number | null; distanceKm: number | null };
+export type RouteInfo = { polyline: string | null; distanceMeters: number; durationSec: number; source: 'google' | 'estimate' };
+export type DriverPosition = LatLng & { heading?: number | null; at: string; etaMinutes: number | null; distanceKm: number | null; leg?: 'to_pickup' | 'to_hospital' | null };
+export type Estimate = { distanceKm: number | null; durationMinutes: number | null; route: RouteInfo | null; types: TypeEstimate[] };
 
 export const ambulanceApi = {
   estimate: (hospital?: string, pickupLocation?: LatLng) =>
-    api<{ data: { distanceKm: number | null; types: TypeEstimate[] } }>('POST', '/app/ambulance/estimate', { hospital, pickupLocation }).then((r) => r.data),
+    api<{ data: Estimate }>('POST', '/app/ambulance/estimate', { hospital, pickupLocation }).then((r) => r.data),
   create: (body: {
     ambulanceType: string;
     hospital?: string;
     pickup: { address: string; landmark?: string; location?: LatLng };
     patient?: { name?: string; condition?: string };
   }) => api<{ data: AmbulanceBooking }>('POST', '/app/ambulance/bookings', body).then((r) => r.data),
+  list: () => api<{ data: AmbulanceBooking[] }>('GET', '/app/ambulance/bookings').then((r) => r.data),
   get: (id: string) => api<{ data: AmbulanceBooking }>('GET', `/app/ambulance/bookings/${id}`).then((r) => r.data),
   cancel: (id: string, reason = '') => api<{ data: AmbulanceBooking }>('POST', `/app/ambulance/bookings/${id}/cancel`, { reason }).then((r) => r.data),
   retry: (id: string) => api<{ data: AmbulanceBooking }>('POST', `/app/ambulance/bookings/${id}/retry`).then((r) => r.data),
@@ -51,21 +59,29 @@ export const ambulanceApi = {
 
 let socket: Socket | null = null;
 
-function getSocket() {
+export function getUserSocket() {
   if (!socket) {
     socket = io(API_URL.replace(/\/api\/v1$/, ''), {
       path: '/api/socket.io',
-      transports: ['websocket'],
+      transports: ['websocket', 'polling'],
       auth: (cb) => {
         loadSession().then((s) => cb({ token: s?.accessToken }));
       },
     });
     // A refused connection usually means an expired token: refresh it through the API, then reconnect.
     socket.on('connect_error', () => {
-      api('GET', '/auth/me').catch(() => {});
+      loadSession()
+        .then((s) => (s ? api('GET', '/auth/me') : null))
+        .catch(() => {});
     });
   }
   return socket;
+}
+
+export function disconnectUserSocket() {
+  socket?.removeAllListeners();
+  socket?.disconnect();
+  socket = null;
 }
 
 /**
@@ -74,7 +90,7 @@ function getSocket() {
  * Returns a function that stops following.
  */
 export function followBooking(id: string, onBooking: (b: AmbulanceBooking) => void, onDriver: (p: DriverPosition) => void) {
-  const s = getSocket();
+  const s = getUserSocket();
   const watch = () => s.emit('booking:watch', id);
   const handleBooking = (b: AmbulanceBooking) => {
     if (b.id === id) onBooking(b);

@@ -1,6 +1,6 @@
 // Approved pharmacies for the medicine test: V1 near + full stock, V2 near + partial, V3 far, V4 closed, V5 unapproved.
 const mongoose = (await import('mongoose')).default
-const { default: User } = await import('../../src/models/auth/User.js')
+const { upsertAccount } = await import('../../src/models/auth/accounts.js')
 const { Partner } = await import('../../src/models/partners/index.js')
 const { default: VendorItem } = await import('../../src/models/partners/VendorItem.js')
 await mongoose.connect(process.env.MONGODB_URI)
@@ -12,7 +12,7 @@ const V = [
   ['+919700000005', 'V5 Pending', { lat: 28.632, lng: 77.218 }, true, 'pending', ['m1', 'm2', 'm4']],
 ]
 for (const [phone, name, location, open, status, meds] of V) {
-  const user = await User.findOneAndUpdate({ phone }, { $setOnInsert: { phone, name, roles: ['vendor'] } }, { upsert: true, returnDocument: 'after' })
+  const user = await upsertAccount('vendor', phone, { name })
   await Partner.findOneAndUpdate({ user: user._id, role: 'vendor' }, { $set: { status, storeOpen: open, displayName: name, city: 'New Delhi', area: 'CP', profileCompleted: true, details: { shopName: name, pincode: '110001', location }, approvedAt: new Date() } }, { upsert: true })
   for (const m of meds) await VendorItem.findOneAndUpdate({ vendor: user._id, medicine: m }, { price: 30, stock: 50, inStock: true }, { upsert: true })
 }

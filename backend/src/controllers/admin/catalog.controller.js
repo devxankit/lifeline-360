@@ -1,5 +1,8 @@
 import { CATALOG } from '../../config/catalogRegistry.js'
 import { ApiError } from '../../utils/ApiError.js'
+import { Partner } from '../../models/partners/index.js'
+import { accountModel } from '../../models/auth/accounts.js'
+import VendorItem from '../../models/partners/VendorItem.js'
 import { crudController } from './crud.factory.js'
 
 /** One CRUD controller per catalogue resource, built from the registry. */
@@ -51,8 +54,47 @@ export async function validateBody(req, res, next) {
   next()
 }
 
-export const list = (req, res) => req.catalog.ctrl.list(req, res)
-export const getOne = (req, res) => req.catalog.ctrl.getOne(req, res)
+/**
+ * Blood banks that run their own panel: add the number they sign in with
+ * (`loginPhone`), so staff don't mistake the listing's public contact phone
+ * for the login.
+ */
+async function withLoginPhones(rows) {
+  const partnerIds = rows.map((r) => r.partner).filter(Boolean)
+  if (!partnerIds.length) return rows
+  const partners = await Partner.find({ _id: { $in: partnerIds } }).select('user role').lean()
+  const accounts = await accountModel('blood_bank')
+    .find({ _id: { $in: partners.map((p) => p.user) } })
+    .select('phone')
+    .lean()
+  const phoneOf = new Map(partners.map((p) => [String(p._id), accounts.find((a) => String(a._id) === String(p.user))?.phone || '']))
+  return rows.map((r) => (r.partner ? { ...r, loginPhone: phoneOf.get(String(r.partner)) || '' } : r))
+}
+
+/** Medicines: how many approved pharmacies have each one in stock (0 = customers can't get it anywhere). */
+async function withStockedBy(rows) {
+  if (!rows.length) return rows
+  const vendors = await Partner.find({ role: 'vendor', status: 'approved' }).distinct('user')
+  const counts = await VendorItem.aggregate([
+    { $match: { medicine: { $in: rows.map((r) => r.code) }, vendor: { $in: vendors }, inStock: true, stock: { $gt: 0 } } },
+    { $group: { _id: '$medicine', n: { $sum: 1 } } },
+  ])
+  const byCode = new Map(counts.map((c) => [c._id, c.n]))
+  return rows.map((r) => ({ ...r, stockedBy: byCode.get(r.code) || 0 }))
+}
+
+const DECORATE = { 'blood-banks': withLoginPhones, medicines: withStockedBy }
+
+/** Runs a CRUD handler and lets `decorate` change its `data` before replying. */
+async function decorated(handler, req, res, decorate) {
+  let payload
+  await handler(req, { status: () => ({ json: (b) => (payload = b) }), json: (b) => (payload = b) })
+  payload.data = Array.isArray(payload.data) ? await decorate(payload.data) : (await decorate([payload.data]))[0]
+  res.json(payload)
+}
+
+export const list = (req, res) => (DECORATE[req.catalog.key] ? decorated(req.catalog.ctrl.list, req, res, DECORATE[req.catalog.key]) : req.catalog.ctrl.list(req, res))
+export const getOne = (req, res) => (DECORATE[req.catalog.key] ? decorated(req.catalog.ctrl.getOne, req, res, DECORATE[req.catalog.key]) : req.catalog.ctrl.getOne(req, res))
 export const create = (req, res) => req.catalog.ctrl.create(req, res)
 
 export async function update(req, res) {

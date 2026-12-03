@@ -1,10 +1,9 @@
 import { Server } from 'socket.io'
 import { env } from '../config/env.js'
-import User from '../models/auth/User.js'
 import AdminUser from '../models/auth/AdminUser.js'
 import AmbulanceBooking from '../models/bookings/AmbulanceBooking.js'
 import { ADMIN_ACCESS_COOKIE, verifyAccessToken } from '../services/token.service.js'
-import { hasPermission } from '../middleware/authMiddleware.js'
+import { hasPermission, loadAccountForToken } from '../middleware/authMiddleware.js'
 
 /**
  * Socket.IO for live updates (Phase 5). Rooms:
@@ -36,9 +35,9 @@ export function initSockets(httpServer, { onDriverLocation } = {}) {
       const token = socket.handshake.auth?.token
       if (token) {
         const payload = verifyAccessToken(token, 'user')
-        const user = await User.findById(payload.sub).select('status roles name')
+        const user = await loadAccountForToken(payload, 'status role name')
         if (!user || user.status !== 'active') return next(new Error('UNAUTHORIZED'))
-        socket.data = { kind: 'user', userId: String(user._id), roles: user.roles }
+        socket.data = { kind: 'user', userId: String(user._id), roles: [user.role] }
         return next()
       }
       const adminToken = cookieValue(socket.handshake.headers.cookie, ADMIN_ACCESS_COOKIE)

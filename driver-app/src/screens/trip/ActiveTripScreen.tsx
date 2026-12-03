@@ -14,7 +14,7 @@ import {
   Activity,
   UserCheck,
 } from 'lucide-react-native';
-import { DesignedMap } from '../../components/brand';
+import { LiveMap } from '../../components/LiveMap';
 import T from '../../components/T';
 import { Button, Card, Badge } from '../../components/ui';
 import { SwipeToConfirm } from '../../components/driver-ui';
@@ -46,18 +46,21 @@ export default function ActiveTripScreen() {
     activeTrip.stage === 'REACHED' ||
     activeTrip.stage === 'COMPLETED';
 
-  const mapMode = isGoingToHospital ? 'to_hospital' : 'to_pickup';
+  const leg = isGoingToHospital ? 'to_hospital' : 'to_pickup';
 
-  // Live ETA from the simulated position along the route.
+  // Live ETA from the server (road route, updated after every GPS fix); the offer's figures until the first one.
   const driving = activeTrip.stage === 'TO_PICKUP' || activeTrip.stage === 'TO_HOSPITAL';
-  const legKm = activeTrip.stage === 'TO_HOSPITAL' ? req.hospitalDistanceKm : req.distanceKm;
-  const legMin = activeTrip.stage === 'TO_HOSPITAL' ? Math.max(4, Math.round(req.hospitalDistanceKm * 2)) : req.etaMinutes;
-  const kmLeft = Math.max(0, legKm * (1 - activeTrip.progress));
-  const etaMin = Math.max(1, Math.round(legMin * (1 - activeTrip.progress)));
+  const live = req.liveRoute?.leg === leg ? req.liveRoute : null;
+  const legKm = live?.distanceKm ?? (activeTrip.stage === 'TO_HOSPITAL' ? req.hospitalDistanceKm : req.distanceKm);
+  const legMin = live?.minutes ?? (activeTrip.stage === 'TO_HOSPITAL' ? Math.max(4, Math.round(req.hospitalDistanceKm * 2)) : req.etaMinutes);
+  const kmLeft = Math.max(0, activeTrip.kmLeft ?? legKm);
+  const etaMin = Math.max(1, activeTrip.etaMinutes ?? legMin);
+  // Route line: the live route for this leg; while waiting at the pickup, the planned route to the hospital.
+  const routeLine = live?.polyline ?? (activeTrip.stage === 'ARRIVED' || isGoingToHospital ? req.tripRoute : null);
 
   // Get current stage title and action text
   let stageTitle = 'NAVIGATING TO PICKUP';
-  let stageSub = `Patient: ${req.patientName} (${req.distanceKm} km away)`;
+  let stageSub = `Patient: ${req.patientName} (${kmLeft.toFixed(1)} km away)`;
   let sliderAction = 'SWIPE: ARRIVED AT PICKUP';
 
   if (activeTrip.stage === 'ARRIVED') {
@@ -66,7 +69,7 @@ export default function ActiveTripScreen() {
     sliderAction = 'SWIPE: PATIENT ON BOARD';
   } else if (activeTrip.stage === 'PATIENT_ON_BOARD' || activeTrip.stage === 'TO_HOSPITAL') {
     stageTitle = 'EMERGENCY TRANSIT TO HOSPITAL';
-    stageSub = `${req.hospitalName} (${req.hospitalDistanceKm} km)`;
+    stageSub = `${req.hospitalName} (${(activeTrip.stage === 'TO_HOSPITAL' ? kmLeft : req.hospitalDistanceKm).toFixed(1)} km)`;
     sliderAction = 'SWIPE: REACHED HOSPITAL';
   } else if (activeTrip.stage === 'REACHED' || activeTrip.stage === 'COMPLETED') {
     stageTitle = 'REACHED HOSPITAL EMERGENCY';
@@ -82,9 +85,11 @@ export default function ActiveTripScreen() {
     }
   };
 
+  // Turn-by-turn in Google Maps to the exact point (falls back to the address text).
   const handleOpenGoogleMaps = () => {
-    const query = isGoingToHospital ? req.hospitalName : req.pickupAddress;
-    const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+    const point = isGoingToHospital ? req.hospitalLocation : req.pickupLocation;
+    const destination = point ? `${point.lat},${point.lng}` : isGoingToHospital ? `${req.hospitalName}, ${req.hospitalAddress}` : req.pickupAddress;
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}&travelmode=driving&dir_action=navigate`;
     Linking.openURL(url).catch(() => {});
   };
 
@@ -129,13 +134,17 @@ export default function ActiveTripScreen() {
       {/* Live Driving Route Map: fills the space between the header and the sheet */}
       <View style={{ flex: 1 }} onLayout={(e) => setMapHeight(e.nativeEvent.layout.height)}>
         {mapHeight ? (
-          <DesignedMap
-            progress={activeTrip.progress}
-            destinationLabel={req.hospitalName}
-            pickupLabel={req.patientName}
-            mode={mapMode}
-            dark={true}
+          <LiveMap
+            dark
             height={mapHeight}
+            pickup={isGoingToHospital ? null : req.pickupLocation}
+            destination={req.hospitalLocation}
+            destinationLabel={req.hospitalName}
+            vehicle={activeTrip.me}
+            route={routeLine}
+            fitDestination={isGoingToHospital}
+            routeColor={isGoingToHospital ? colors.red : colors.teal}
+            edgePadding={{ top: 90, right: 50, bottom: 50, left: 50 }}
           />
         ) : null}
         {driving ? (

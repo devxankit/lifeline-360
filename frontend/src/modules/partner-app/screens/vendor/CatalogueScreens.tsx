@@ -63,7 +63,13 @@ export function VendorCatalogueScreen() {
         {list.length ? (
           <View style={{ backgroundColor: colors.white }}>
             {list.map((m) => (
-              <MedicineRow key={m.id} m={m} onPress={() => nav.navigate('MedicineForm', { id: m.id })} onToggle={(v) => dispatch({ type: 'SET_IN_STOCK', id: m.id, inStock: v })} />
+              <MedicineRow
+                key={m.id}
+                m={m}
+                onPress={() => nav.navigate('MedicineForm', { id: m.id })}
+                // With nothing in stock, "available" needs a stock count first: open the form at the stock field.
+                onToggle={(v) => (v && m.stock === 0 ? nav.navigate('MedicineForm', { id: m.id, needStock: true }) : dispatch({ type: 'SET_IN_STOCK', id: m.id, inStock: v }))}
+              />
             ))}
           </View>
         ) : (
@@ -116,7 +122,6 @@ function MedicineRow({ m, onPress, onToggle }: { m: Medicine; onPress: () => voi
       <Switch
         accessibilityLabel={`${m.name} available`}
         value={m.inStock && m.stock > 0}
-        disabled={m.stock === 0}
         onValueChange={onToggle}
         trackColor={{ true: colors.teal, false: '#C9CECC' }}
         thumbColor={colors.white}
@@ -142,12 +147,16 @@ export function MedicineFormScreen() {
   const [stock, setStock] = useState(existing ? String(existing.stock) : '');
   const [lowAt, setLowAt] = useState(existing ? String(existing.lowStockAt) : '10');
   const [rx, setRx] = useState(existing?.rx ?? false);
-  const [inStock, setInStock] = useState(existing?.inStock ?? true);
+  // Opened from the list's switch on a medicine with 0 stock: the pharmacy wants it available.
+  const needStock = Boolean(route.params?.needStock);
+  const [inStock, setInStock] = useState(needStock || (existing?.inStock ?? true));
 
   const nMrp = Number(mrp);
   const nPrice = Number(price);
   const priceError = price && mrp && nPrice > nMrp ? 'Selling price can’t be more than MRP' : undefined;
-  const valid = name.trim() && maker.trim() && pack.trim() && category && nMrp > 0 && nPrice > 0 && !priceError && stock !== '';
+  // Customers can only order what's in stock, so "available" with 0 units would silently save as unavailable.
+  const stockError = inStock && stock !== '' && Number(stock) === 0 ? 'Enter how many units you have. With 0 in stock, customers can’t order it.' : undefined;
+  const valid = name.trim() && maker.trim() && pack.trim() && category && nMrp > 0 && nPrice > 0 && !priceError && stock !== '' && !stockError;
 
   const save = () => {
     if (!valid) return;
@@ -211,8 +220,15 @@ export function MedicineFormScreen() {
             {Math.round(((nMrp - nPrice) / nMrp) * 100)}% off MRP for the customer
           </T>
         ) : null}
+        {needStock && Number(stock) === 0 ? (
+          <View style={{ backgroundColor: colors.amberSoft, borderRadius: radius.md, padding: 12 }}>
+            <T size={12.5} color={colors.amberText} lh={18}>
+              To make this medicine available, enter how many units you have in stock below, then save.
+            </T>
+          </View>
+        ) : null}
         <View style={{ flexDirection: 'row', gap: 12 }}>
-          <Field label="Stock (units)" value={stock} onChangeText={digits(setStock)} keyboardType="number-pad" style={{ flex: 1 }} />
+          <Field label="Stock (units)" value={stock} onChangeText={digits(setStock)} keyboardType="number-pad" style={{ flex: 1 }} error={stockError} autoFocus={needStock} />
           <Field label="Alert when below" value={lowAt} onChangeText={digits(setLowAt)} keyboardType="number-pad" style={{ flex: 1 }} />
         </View>
         <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: radius.md }}>
@@ -226,7 +242,7 @@ export function MedicineFormScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', padding: 14 }}>
             <View style={{ flex: 1 }}>
               <T w="semibold" size={14}>Available to order</T>
-              <T size={12} color={colors.muted}>Turn off to hide it without deleting</T>
+              <T size={12} color={colors.muted}>Customers near you can order it while you have stock. Turn off to hide it without deleting.</T>
             </View>
             <Toggle label="Available to order" value={inStock} onChange={setInStock} />
           </View>

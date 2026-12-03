@@ -57,10 +57,10 @@ export default function PhoneLoginScreen() {
         </View>
 
         <T w="extrabold" size={24} style={{ marginBottom: 6 }}>
-          Partner Login
+          Log in or sign up
         </T>
         <T size={14} color={colors.muted} style={{ marginBottom: 24 }}>
-          Enter your registered mobile number to receive dispatch calls and manage your ambulance trips.
+          Already registered? Sign in with your mobile number. New here? Signing up creates your login. You then add your vehicle and documents, and we verify them before you can take trips.
         </T>
 
         <Field

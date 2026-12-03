@@ -2,9 +2,10 @@ import AmbulanceBooking, { ACTIVE_STATUSES, TRIP_FLOW } from '../models/bookings
 import DriverPresence from '../models/partners/DriverPresence.js'
 import { Partner } from '../models/partners/index.js'
 import { AmbulanceType, Hospital } from '../models/catalog/index.js'
-import User from '../models/auth/User.js'
+import { DriverAccount } from '../models/auth/accounts.js'
 import { getSetting } from './settings.service.js'
 import { distanceKm, etaMinutes, isPoint } from './geo.js'
+import { computeRoute, decodePolyline, geocode, placeDetails, distanceToPathM, pathLengthM, remainingAlongPathM, routeMatrix } from './maps.service.js'
 import { emitToBooking, emitToOps, emitToUser } from '../sockets/index.js'
 import { bookingEvent, notify as push } from './notify.service.js'
 import { ApiError } from '../utils/ApiError.js'
@@ -26,6 +27,14 @@ import { recordCashPayment } from './payments.service.js'
 
 /** A GPS fix older than this doesn't count for "nearest driver". */
 const STALE_LOCATION_MS = 3 * 60 * 1000
+/** Nearest drivers (straight line) re-ranked by real road ETA each offer round. */
+const ROAD_RANK_TOP = 5
+/** Re-route when the driver is this far off the live route… */
+const OFF_ROUTE_M = 150
+/** …or the route is this old (traffic changes)… */
+const ROUTE_MAX_AGE_MS = 2 * 60 * 1000
+/** …but never more often than this per trip. */
+const ROUTE_MIN_GAP_MS = 20 * 1000
 
 const timers = new Map()
 const clearTimer = (bookingId) => {
@@ -50,6 +59,9 @@ export function bookingOut(b, viewer = 'customer') {
     pickup: b.pickup,
     hospital: b.hospital,
     distanceKm: b.distanceKm,
+    tripRoute: b.tripRoute?.distanceMeters != null ? b.tripRoute : null,
+    liveRoute: b.liveRoute?.leg ? b.liveRoute : null,
+    eta: b.eta?.minutes != null ? b.eta : null,
     fare: viewer === 'driver' ? { estimate: b.fare?.estimate, final: b.fare?.final, driverShare: b.fare?.driverShare } : b.fare,
     payment: b.payment?.status ? { status: b.payment.status, method: b.payment.method, amount: b.payment.amount } : null,
     timeline: b.timeline,
@@ -71,8 +83,14 @@ export function bookingOut(b, viewer = 'customer') {
   return { ...b.toObject?.() ?? b, id: b._id } // admin
 }
 
+/** Status change: push notification + live updates. */
 const notifyAll = (b) => {
   bookingEvent('ambulance', b)
+  emitLive(b)
+}
+
+/** Live updates only (route refreshes — no push notification). */
+const emitLive = (b) => {
   emitToUser(String(b.customer), 'booking:update', bookingOut(b, 'customer'))
   emitToBooking(String(b._id), 'booking:update', bookingOut(b, 'customer'))
   if (b.driver) emitToUser(String(b.driver), 'trip:update', bookingOut(b, 'driver'))
@@ -81,12 +99,16 @@ const notifyAll = (b) => {
 
 /* ------------------------------------------------------------ pricing */
 
-/** Fare from the admin's ambulance-type prices: base + per km, kept inside the shown range. */
-export function estimateFare(type, km) {
+/**
+ * Fare from the admin's ambulance-type prices: base + per km, kept inside the
+ * shown range. `byRoad` = km is real road distance; otherwise it is straight
+ * line and gets the usual ×1.3 road factor.
+ */
+export function estimateFare(type, km, { byRoad = false } = {}) {
   const min = type.fareMin || 0
   const max = type.fareMax || min
   let estimate = min
-  if ((type.baseFare || type.perKm) && km != null) estimate = Math.round(type.baseFare + type.perKm * km * 1.3)
+  if ((type.baseFare || type.perKm) && km != null) estimate = Math.round(type.baseFare + type.perKm * km * (byRoad ? 1 : 1.3))
   if (max) estimate = Math.min(Math.max(estimate, min), max)
   return { estimate, min, max }
 }
@@ -111,14 +133,22 @@ export async function createBooking({ customerId, input, source = 'app' }) {
     const h = await Hospital.findOne({ code: input.hospital, active: true }).lean()
     if (!h) throw ApiError.validation('Please correct the highlighted fields.', { hospital: 'Choose a hospital from the list' })
     hospital = { code: h.code, name: h.name, address: [h.area, h.city].filter(Boolean).join(', '), location: isPoint(h.location) ? h.location : undefined }
+  } else if (input.hospitalPlaceId) {
+    // Not in our list: a hospital the user found through the map search. Its name and position come from Google, not the app.
+    const p = await placeDetails(input.hospitalPlaceId)
+    if (!p) throw ApiError.validation('Please correct the highlighted fields.', { hospital: 'Could not find that hospital. Search again or pick one from the list.' })
+    hospital = { name: p.name || p.formattedAddress, address: String(p.formattedAddress || '').replace(/, India$/, ''), location: p.location }
   }
-  const pickupLocation = isPoint(input.pickup.location) ? input.pickup.location : undefined
-  const km = distanceKm(pickupLocation, hospital.location)
+  // No GPS fix (denied, or booked before it arrived): place the typed/saved address on the map instead.
+  const pickupLocation = isPoint(input.pickup.location) ? input.pickup.location : (await geocode(input.pickup.address))?.location
 
   const active = await AmbulanceBooking.exists({ customer: customerId, status: { $in: ACTIVE_STATUSES } })
   if (active && source === 'app') throw new ApiError(409, 'You already have an ambulance on the way. Open it from Bookings.', { code: 'ACTIVE_BOOKING' })
 
-  const fare = estimateFare(type, km)
+  // Road route pickup → hospital (cached from the estimate a moment ago; straight line if maps are off).
+  const tripRoute = await computeRoute(pickupLocation, hospital.location)
+  const km = tripRoute ? tripRoute.distanceMeters / 1000 : null
+  const fare = estimateFare(type, km, { byRoad: tripRoute?.source === 'google' })
   // Shown to drivers on the offer; recalculated with their own rule when the trip completes.
   const percent = await commissionPercent('ambulance', null)
   const booking = await AmbulanceBooking.create({
@@ -130,6 +160,7 @@ export async function createBooking({ customerId, input, source = 'app' }) {
     pickup: { address: input.pickup.address, landmark: input.pickup.landmark || '', location: pickupLocation },
     hospital,
     distanceKm: km == null ? undefined : Math.round(km * 10) / 10,
+    tripRoute: tripRoute || undefined,
     fare: { ...fare, commissionPercent: percent, driverShare: split(fare.estimate, percent).share },
     source,
     timeline: [{ status: 'searching', by: source }],
@@ -151,14 +182,28 @@ async function candidates(booking) {
   const approved = new Set(
     (await Partner.find({ _id: { $in: online.map((p) => p.partner) }, status: 'approved' }).select('_id').lean()).map((p) => String(p._id))
   )
-  return online
+  const list = online
     .filter((p) => approved.has(String(p.partner)) && !asked.has(String(p.user)))
     .map((p) => {
       const hasFix = isPoint(p.location) && p.locationAt > fresh
-      return { presence: p, km: hasFix ? distanceKm(pickup, p.location) : null }
+      return { presence: p, km: hasFix ? distanceKm(pickup, p.location) : null, etaMin: null }
     })
     .filter((c) => !isPoint(pickup) || c.km == null || c.km <= radius)
     .sort((a, b) => (a.km ?? Infinity) - (b.km ?? Infinity) || new Date(b.presence.locationAt || 0) - new Date(a.presence.locationAt || 0))
+
+  // Straight line can mislead (rivers, flyovers, one-ways): re-rank the nearest few by road ETA.
+  const top = list.slice(0, ROAD_RANK_TOP).filter((c) => c.km != null)
+  if (top.length && isPoint(pickup)) {
+    const road = await routeMatrix(top.map((c) => c.presence.location), pickup)
+    top.forEach((c, i) => {
+      if (!road[i]) return
+      c.km = road[i].distanceMeters / 1000
+      c.etaMin = Math.max(1, Math.round(road[i].durationSec / 60))
+    })
+    top.sort((a, b) => (a.etaMin ?? Infinity) - (b.etaMin ?? Infinity))
+    return [...top, ...list.filter((c) => !top.includes(c))]
+  }
+  return list
 }
 
 /** Offer the booking to the next driver, or mark it no_driver. */
@@ -167,7 +212,8 @@ export async function dispatchNext(bookingId) {
   if (!booking || booking.status !== 'searching') return
   const seconds = Number(await getSetting('ops.ambulanceRequestSeconds')) || 30
 
-  for (const { presence, km } of await candidates(booking)) {
+  for (const { presence, km, etaMin } of await candidates(booking)) {
+    const eta = etaMin ?? etaMinutes(km)
     // Reserve the driver so they can't get two offers at once.
     const reserved = await DriverPresence.findOneAndUpdate({ _id: presence._id, online: true, busyWith: null }, { busyWith: booking._id })
     if (!reserved) continue
@@ -177,7 +223,7 @@ export async function dispatchNext(bookingId) {
       { _id: booking._id, status: 'searching' },
       {
         offer: { driver: presence.user, expiresAt },
-        $push: { offers: { driver: presence.user, distanceKm: km == null ? undefined : Math.round(km * 10) / 10, offeredAt: new Date() } },
+        $push: { offers: { driver: presence.user, distanceKm: km == null ? undefined : Math.round(km * 10) / 10, etaMinutes: eta ?? undefined, offeredAt: new Date() } },
       },
       { returnDocument: 'after' }
     )
@@ -187,10 +233,10 @@ export async function dispatchNext(bookingId) {
     }
     emitToUser(String(presence.user), 'offer:new', {
       ...bookingOut(updated, 'driver'),
-      offer: { expiresAt, seconds, distanceToPickupKm: km == null ? null : Math.round(km * 10) / 10, etaMinutes: etaMinutes(km) },
+      offer: { expiresAt, seconds, distanceToPickupKm: km == null ? null : Math.round(km * 10) / 10, etaMinutes: eta },
     })
     emitToOps('ops:booking', bookingOut(updated, 'admin'))
-    push('driver.new_offer', presence.user, { distance: km == null ? 'nearby' : `${Math.round(km * 10) / 10} km`, seconds }, { ref: { type: 'ambulance', id: String(booking._id) }, dedupeKey: `driver.new_offer:${booking._id}:${presence.user}` })
+    push('driver.new_offer', presence.user, { distance: km == null ? 'nearby' : `${Math.round(km * 10) / 10} km`, seconds }, { ref: { type: 'ambulance', id: String(booking._id) }, dedupeKey: `driver.new_offer:${booking._id}:${presence.user}:${updated.offers.length}` })
     clearTimer(booking._id)
     timers.set(String(booking._id), setTimeout(() => endOffer(booking._id, presence.user, 'timeout').catch(console.error), seconds * 1000 + 500))
     return
@@ -227,7 +273,7 @@ export async function endOffer(bookingId, driverId, response, reason = '') {
 async function assignDriver(bookingId, driverId, filter, by) {
   const [partner, user] = await Promise.all([
     Partner.findOne({ user: driverId, role: 'driver', status: 'approved' }).lean(),
-    User.findById(driverId).select('phone name').lean(),
+    DriverAccount.findById(driverId).select('phone name').lean(),
   ])
   if (!partner) throw new ApiError(403, 'Driver is not approved', { code: 'NOT_APPROVED' })
   const booking = await AmbulanceBooking.findOneAndUpdate(
@@ -256,6 +302,7 @@ export async function acceptOffer(driverId, bookingId) {
     { arrayFilters: [{ 'o.driver': driverId, 'o.response': { $exists: false } }] }
   )
   notifyAll(booking)
+  refreshLiveRoute(booking._id, { force: true })
   return booking
 }
 
@@ -278,6 +325,7 @@ export async function adminAssign(bookingId, driverId) {
   }
   emitToUser(String(driverId), 'trip:assigned', bookingOut(booking, 'driver'))
   notifyAll(booking)
+  refreshLiveRoute(booking._id, { force: true })
   return booking
 }
 
@@ -290,6 +338,9 @@ export async function advanceTrip(driverId, bookingId, { paymentCollected } = {}
   const next = TRIP_FLOW[i + 1]
   const update = { status: next, $push: { timeline: { status: next, by: 'driver' } } }
   let earning = null
+  if (['reached', 'completed'].includes(next)) {
+    update.$unset = { liveRoute: 1, eta: 1 }
+  }
   if (next === 'completed') {
     const final = current.fare?.estimate ?? 0
     const percent = await commissionPercent('ambulance', driverId)
@@ -323,6 +374,7 @@ export async function advanceTrip(driverId, bookingId, { paymentCollected } = {}
     }
   }
   notifyAll(booking)
+  if (next === 'arrived' || next === 'on_board') refreshLiveRoute(booking._id, { force: true })
   return booking
 }
 
@@ -377,10 +429,13 @@ export async function setOnline(user, online) {
     { $setOnInsert: { user: user._id, partner: partner._id } },
     { upsert: true, returnDocument: 'after' }
   )
-  if (!online && presence.busyWith) {
-    const b = await AmbulanceBooking.findById(presence.busyWith).select('status offer').lean()
-    if (b && b.status !== 'searching') throw new ApiError(409, 'Finish your current trip before going offline', { code: 'ON_TRIP' })
-    if (b?.offer?.driver && String(b.offer.driver) === String(user._id)) await endOffer(b._id, user._id, 'declined', 'went offline')
+  if (presence.busyWith) {
+    const b = await AmbulanceBooking.findById(presence.busyWith).select('status offer driver').lean()
+    const isActiveTrip = b && ['accepted', 'arrived', 'on_board', 'reached'].includes(b.status) && String(b.driver) === String(user._id)
+    const isLiveOffer = b && b.status === 'searching' && String(b.offer?.driver) === String(user._id)
+    if (!online && isActiveTrip) throw new ApiError(409, 'Finish your current trip before going offline', { code: 'ON_TRIP' })
+    if (!online && isLiveOffer) await endOffer(b._id, user._id, 'declined', 'went offline')
+    if (!isActiveTrip && !isLiveOffer) presence.busyWith = null
   }
   presence.online = online
   presence.ambulanceType = partner.details?.vehicle?.type
@@ -402,19 +457,113 @@ export async function updateLocation(userId, loc) {
   )
   if (!presence) return null
   if (presence.busyWith) {
+    const heading = Number.isFinite(Number(loc.heading)) && Number(loc.heading) >= 0 ? Number(loc.heading) : undefined
     const b = await AmbulanceBooking.findOneAndUpdate(
       { _id: presence.busyWith, driver: userId, status: { $in: ['accepted', 'arrived', 'on_board', 'reached'] } },
-      { driverLocation: { ...point, at: new Date() } },
+      { driverLocation: { ...point, heading, at: new Date() } },
       { returnDocument: 'after' }
-    ).select('_id pickup hospital status')
+    ).select('_id driver pickup hospital status liveRoute')
     if (b) {
-      const target = b.status === 'accepted' ? b.pickup?.location : b.hospital?.location
-      const km = distanceKm(point, target)
-      emitToBooking(String(b._id), 'driver:location', { ...point, at: new Date(), etaMinutes: etaMinutes(km), distanceKm: km == null ? null : Math.round(km * 10) / 10 })
+      const eta = liveEta(b, point)
+      const payload = { ...point, heading: heading ?? null, at: new Date(), etaMinutes: eta?.minutes ?? null, distanceKm: eta?.distanceKm ?? null, leg: b.liveRoute?.leg ?? null }
+      emitToBooking(String(b._id), 'driver:location', payload)
+      emitToUser(String(userId), 'trip:progress', { id: String(b._id), ...payload })
+      if (eta) AmbulanceBooking.updateOne({ _id: b._id }, { eta: { ...eta, at: new Date() } }).catch(() => {})
+      if (needsReroute(b, point)) refreshLiveRoute(b._id)
     }
   }
   emitToOps('ops:driver', { user: String(userId), online: true, location: point, busyWith: presence.busyWith })
   return presence
+}
+
+/* ------------------------------------------------------------- routes */
+
+const LEG_FOR_STATUS = { accepted: 'to_pickup', arrived: 'to_hospital', on_board: 'to_hospital' }
+const pathCache = new Map() // polyline → decoded points (one per active trip)
+const pathOf = (polyline) => {
+  if (!polyline) return null
+  let p = pathCache.get(polyline)
+  if (!p) {
+    p = decodePolyline(polyline)
+    pathCache.set(polyline, p)
+    if (pathCache.size > 300) pathCache.delete(pathCache.keys().next().value)
+  }
+  return p
+}
+const lastRouteAt = new Map()
+const routing = new Set()
+
+/** ETA and distance left to the current target, from the live route (or straight line). */
+function liveEta(b, point) {
+  const target = b.status === 'accepted' ? b.pickup?.location : b.hospital?.location
+  const r = b.liveRoute
+  const path = r?.leg === LEG_FOR_STATUS[b.status] ? pathOf(r.polyline) : null
+  if (path?.length > 1 && r.distanceMeters && r.durationSec) {
+    const left = remainingAlongPathM(point, path)
+    const total = pathLengthM(path) || r.distanceMeters
+    const share = Math.max(0, Math.min(1, left / total))
+    return { minutes: Math.max(1, Math.round((r.durationSec * share) / 60)), distanceKm: Math.round((r.distanceMeters * share) / 100) / 10 }
+  }
+  const km = distanceKm(point, target)
+  return km == null ? null : { minutes: etaMinutes(km), distanceKm: Math.round(km * 10) / 10 }
+}
+
+/** Off the route, stale, or on the wrong leg → time for a new route. */
+function needsReroute(b, point) {
+  const leg = LEG_FOR_STATUS[b.status]
+  if (!leg) return false
+  const r = b.liveRoute
+  if (!r?.leg || r.leg !== leg) return true
+  if (Date.now() - new Date(r.computedAt || 0) > ROUTE_MAX_AGE_MS) return true
+  const path = pathOf(r.polyline)
+  return Boolean(path && distanceToPathM(point, path) > OFF_ROUTE_M)
+}
+
+/**
+ * (Re)compute the driver's route to the current target and broadcast it.
+ * Fire-and-forget; throttled and de-duplicated per booking.
+ */
+export function refreshLiveRoute(bookingId, { force = false } = {}) {
+  const id = String(bookingId)
+  if (routing.has(id)) return
+  if (!force && Date.now() - (lastRouteAt.get(id) || 0) < ROUTE_MIN_GAP_MS) return
+  routing.add(id)
+  lastRouteAt.set(id, Date.now())
+  ;(async () => {
+    const b = await AmbulanceBooking.findById(id)
+    const leg = b && LEG_FOR_STATUS[b.status]
+    if (!leg) return
+    const target = leg === 'to_pickup' ? b.pickup?.location : b.hospital?.location
+    const fresh = b.driverLocation?.lat != null && Date.now() - new Date(b.driverLocation.at || 0) < STALE_LOCATION_MS
+    let from = fresh ? b.driverLocation : null
+    if (!from) {
+      const presence = await DriverPresence.findOne({ user: b.driver }).select('location locationAt').lean()
+      if (isPoint(presence?.location) && presence.locationAt > new Date(Date.now() - STALE_LOCATION_MS)) from = presence.location
+    }
+    if (!from && leg === 'to_hospital') from = b.pickup?.location
+    // Waiting at the pickup: the planned pickup → hospital route is already known.
+    const route =
+      b.status === 'arrived' && b.tripRoute?.polyline
+        ? { ...b.tripRoute.toObject?.() ?? b.tripRoute }
+        : await computeRoute(from && { lat: from.lat, lng: from.lng }, target)
+    if (!route) return
+    const updated = await AmbulanceBooking.findOneAndUpdate(
+      { _id: id, status: b.status },
+      { liveRoute: { leg, ...route, computedAt: new Date() } },
+      { returnDocument: 'after' }
+    )
+    if (!updated) return
+    if (from) {
+      const eta = liveEta(updated, from)
+      if (eta) {
+        updated.eta = { ...eta, at: new Date() }
+        await updated.save()
+      }
+    }
+    emitLive(updated)
+  })()
+    .catch((err) => console.error('[dispatch] route failed', err.message))
+    .finally(() => routing.delete(id))
 }
 
 /** When a driver comes online, give waiting (searching without an offer) bookings another go. */

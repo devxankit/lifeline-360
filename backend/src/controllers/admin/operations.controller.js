@@ -14,7 +14,7 @@ import { cancelOrder as cancelMedicine, orderOut, retryOrder } from '../../servi
 import AmbulanceBooking, { ACTIVE_STATUSES, AMBULANCE_STATUSES } from '../../models/bookings/AmbulanceBooking.js'
 import DriverPresence from '../../models/partners/DriverPresence.js'
 import { Partner } from '../../models/partners/index.js'
-import User from '../../models/auth/User.js'
+import { CustomerAccount, DriverAccount } from '../../models/auth/accounts.js'
 import { adminAssign, bookingOut, cancelBooking } from '../../services/dispatch.service.js'
 import { audit } from '../../services/audit.service.js'
 import { ApiError } from '../../utils/ApiError.js'
@@ -29,7 +29,7 @@ export async function live(req, res) {
     DriverPresence.find({ online: true }).lean(),
   ])
   const partners = await Partner.find({ _id: { $in: presences.map((p) => p.partner) } }).select('displayName details.vehicle status user').lean()
-  const users = await User.find({ _id: { $in: presences.map((p) => p.user) } }).select('phone').lean()
+  const users = await DriverAccount.find({ _id: { $in: presences.map((p) => p.user) } }).select('phone').lean()
   const byPartner = new Map(partners.map((p) => [String(p._id), p]))
   const phones = new Map(users.map((u) => [String(u._id), u.phone]))
   res.json({
@@ -235,7 +235,7 @@ export async function listMemberships(req, res) {
   if (days > 0) Object.assign(filter, { status: 'active', validTill: { $gte: new Date(), $lte: new Date(Date.now() + days * 86400000) } })
   if (q.search) {
     const rx = new RegExp(escapeRegex(q.search), 'i')
-    const users = await User.find({ $or: [{ phone: rx }, { name: rx }] }).select('_id').limit(50).lean()
+    const users = await CustomerAccount.find({ $or: [{ phone: rx }, { name: rx }] }).select('_id').limit(50).lean()
     filter.$or = [{ memberId: rx }, { 'members.name': rx }, { customer: { $in: users.map((u) => u._id) } }]
   }
   const [items, total, active] = await Promise.all([

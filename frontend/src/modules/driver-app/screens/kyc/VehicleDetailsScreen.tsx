@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { View, ScrollView, Pressable } from '@/modules/app-kit/rn';
 import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
-import { useNavigation } from '@/modules/app-kit/navigation';
+import { useNavigation, useRoute } from '@/modules/app-kit/navigation';
 import { Check } from 'lucide-react';
 import { AppBar, Button, Field } from '../../components/ui';
+import RegistrationNote from '../../components/RegistrationNote';
 import T from '../../components/T';
 import { colors, radius } from '../../theme';
 import { useDriverStore } from '../../store/DriverStore';
@@ -21,6 +22,7 @@ const TYPES = [
 export default function VehicleDetailsScreen() {
   const { bottom: safeBottom } = useSafeAreaInsets();
   const nav = useNavigation<any>();
+  const route = useRoute<any>();
   const { kyc, applyKyc } = useDriverStore();
   const p = kyc?.partner;
   const v = p?.details?.vehicle || {};
@@ -74,6 +76,7 @@ export default function VehicleDetailsScreen() {
     <View style={{ flex: 1, backgroundColor: colors.white }}>
       <AppBar title="Ambulance Details (Step 2/3)" />
       <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: safeBottom + 24 }} keyboardShouldPersistTaps="handled">
+        {kyc?.partner.status === 'draft' ? <RegistrationNote step={2} resumed={route.params?.resumed} /> : null}
         <T w="extrabold" size={20} style={{ marginBottom: 4 }}>
           Vehicle Information
         </T>

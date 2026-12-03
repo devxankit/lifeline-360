@@ -57,9 +57,8 @@ export default function IncomingRequestModal() {
     return <RequestGone />;
   }
 
-  const handleAccept = () => {
-    acceptRequest();
-    nav.replace('ActiveTrip');
+  const handleAccept = async () => {
+    if (await acceptRequest()) nav.replace('ActiveTrip');
   };
 
   const handleDecline = () => {
@@ -161,10 +160,10 @@ export default function IncomingRequestModal() {
           </View>
           <View style={{ alignItems: 'flex-end' }}>
             <T size={12} color={colors.navyMuted}>
-              Driver Share (80%)
+              Your Share
             </T>
             <T w="bold" size={16} color={colors.white}>
-              {rupees(Math.round(incomingRequest.estimatedFare * 0.8))}
+              {rupees(incomingRequest.driverShare ?? Math.round(incomingRequest.estimatedFare * 0.8))}
             </T>
           </View>
         </Card>

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StatusBar, Switch, TextInput, Vibration, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StatusBar, Switch, TextInput, Vibration, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeepAwake } from '@sayem314/react-native-keep-awake';
@@ -8,6 +8,9 @@ import { AppBar, Badge, BottomBar, Button, Chip, CountdownRing, EmptyState, Info
 import { formatDayTime, formatTime } from '../../ui/utils/format';
 import { earningsSummary, isLowStock, orderTotal, useNow, usePartnerStore } from '../../store/PartnerStore';
 import { OrderStatus, VendorOrder } from '../../store/types';
+import { errorText, partnerApi } from '../../api/partner';
+import { currentLocation } from '../../api/caretaker';
+import { useKyc } from '../../store/useKyc';
 import { OrderStatusPill, ReasonSheet, RxPaper, TabHeader } from '../../components/partner';
 import { COMMISSION, REJECT_REASONS } from '../../data/seed';
 
@@ -83,6 +86,47 @@ const TABS: { key: Tab; label: string; match: OrderStatus[] }[] = [
   { key: 'done', label: 'Today’s completed', match: ['completed', 'rejected'] },
 ];
 
+/**
+ * A store with no saved map position only gets orders by matching city names,
+ * so customers near it can be missed (and far ones matched). Ask for its GPS
+ * position in one tap, from the shop counter.
+ */
+function StoreLocationBanner() {
+  const { kyc, apply } = useKyc();
+  const [busy, setBusy] = useState(false);
+  if (!kyc || kyc.partner.details?.location?.lat != null) return null;
+  const save = async () => {
+    setBusy(true);
+    try {
+      const here = await currentLocation();
+      if (!here) {
+        Alert.alert('Location needed', 'Allow location access, then try again from inside your shop.');
+        return;
+      }
+      apply(await partnerApi.setLocation(here));
+      Alert.alert('Location saved', 'Nearby customers’ orders will now reach your store.');
+    } catch (e) {
+      Alert.alert('Couldn’t save the location', errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={{ backgroundColor: colors.amberSoft, borderRadius: radius.md, padding: 12, gap: 10 }}>
+      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+        <MapPin size={18} color={colors.amberText} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <T w="bold" size={13} color={colors.amberText}>Set your store’s location</T>
+          <T size={12} color={colors.amberText} lh={17}>
+            Orders go to the nearest pharmacy that has the medicines. Without your location on the map, nearby customers may not reach you. Do this from inside your shop.
+          </T>
+        </View>
+      </View>
+      <Button title={busy ? 'Getting your location…' : 'Use my current location'} size="sm" disabled={busy} onPress={save} />
+    </View>
+  );
+}
+
 export function VendorOrdersScreen() {
   const nav = useNavigation<any>();
   const now = useNow();
@@ -122,6 +166,7 @@ export function VendorOrdersScreen() {
         }
       />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 28, gap: 12 }}>
+        <StoreLocationBanner />
         {!isStoreOpen ? (
           <View style={{ backgroundColor: colors.surface2, borderRadius: radius.md, padding: 12, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
             <AlertTriangle size={18} color={colors.ink2} />
@@ -294,9 +339,10 @@ export function OrderDetailScreen() {
   const nav = useNavigation<any>();
   const route = useRoute<any>();
   const now = useNow();
-  const { orders, dispatch } = usePartnerStore();
+  const { orders, dispatch, run } = usePartnerStore();
   const order = orders.find((o) => o.id === route.params?.id);
   const [rejecting, setRejecting] = useState(false);
+  const [busy, setBusy] = useState(false);
   if (!order) return null;
 
   const accepted = !['new', 'rejected'].includes(order.status);
@@ -431,10 +477,18 @@ export function OrderDetailScreen() {
             <Button title="Build quote" onPress={() => nav.navigate('RxQuote', { id: order.id })} style={{ flex: 2 }} />
           ) : (
             <Button
-              title="Accept order"
-              onPress={() => {
-                dispatch({ type: 'ACCEPT_ORDER', id: order.id });
-                nav.replace('Packing', { id: order.id });
+              title={busy ? 'Accepting…' : 'Accept order'}
+              disabled={busy}
+              onPress={async () => {
+                setBusy(true);
+                try {
+                  await run({ type: 'ACCEPT_ORDER', id: order.id });
+                  nav.replace('Packing', { id: order.id });
+                } catch (e) {
+                  Alert.alert('Couldn’t accept', errorText(e));
+                } finally {
+                  setBusy(false);
+                }
               }}
               style={{ flex: 2 }}
             />

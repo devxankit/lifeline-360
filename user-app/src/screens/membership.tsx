@@ -24,11 +24,12 @@ const toLocal = (m: ServerMembership | null): LocalMembership | null =>
 
 /** Keeps the card in step with the server whenever the screen is shown. */
 function useMembershipSync() {
-  const { setMembership } = useStore();
+  const { user, setMembership } = useStore();
   useFocusEffect(
     useCallback(() => {
+      if (!user) return;
       membershipApi.mine().then((r) => setMembership(toLocal(r.active))).catch(() => undefined);
-    }, [setMembership]),
+    }, [user, setMembership]),
   );
 }
 

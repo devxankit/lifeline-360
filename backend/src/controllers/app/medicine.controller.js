@@ -1,5 +1,5 @@
 import MedicineOrder from '../../models/bookings/MedicineOrder.js'
-import { cancelOrder, createOrder, orderOut, priceCart, respondToQuote, retryOrder } from '../../services/medicine.service.js'
+import { availabilityNear, cancelOrder, createOrder, noVendorMessage, orderOut, priceCart, respondToQuote, retryOrder } from '../../services/medicine.service.js'
 import { sendPrivateFile, storePrivateFile } from '../../services/partner.service.js'
 import { ApiError } from '../../utils/ApiError.js'
 
@@ -13,6 +13,17 @@ export async function uploadPrescription(req, res) {
 export async function priceCartPreview(req, res) {
   const { items, totals, needsPrescription } = await priceCart(req.body.items)
   res.json({ success: true, data: { items, totals, needsPrescription } })
+}
+
+/**
+ * POST /api/v1/app/medicine/availability  { address: { location?, city, pincode }, items? }
+ * Which medicines a partner pharmacy can deliver to this address right now
+ * (codes only, never stock counts), so the app can mark the rest unavailable.
+ */
+export async function availability(req, res) {
+  const { address, items } = req.body
+  const r = await availabilityNear(address, items)
+  res.json({ success: true, data: { stores: r.stores, available: r.available, reason: r.reason, message: r.reason ? noVendorMessage(r.reason) : '' } })
 }
 
 /** POST /api/v1/app/medicine/orders */

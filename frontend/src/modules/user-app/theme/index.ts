@@ -4,36 +4,41 @@
  * service one colour across the app. Red is reserved for emergencies.
  */
 export const colors = {
-  teal: '#128078',
-  tealDark: '#0F6B66',
-  tealDeep: '#0B3B3A',
-  tealSoft: '#DDF1EC',
-  tealTint: '#E6F5F2',
+  teal: '#12877F',
+  tealDark: '#075E58',
+  tealDeep: '#06403C',
+  tealSoft: '#D4EFE9',
+  tealTint: '#E5F5F1',
   tealLine: '#9CCFC8',
 
-  ink: '#1C2340',
-  ink2: '#4A5170',
-  muted: '#646A88',
-  faint: '#9AA0B4',
+  blue: '#2454D8',
+  navy: '#172554',
 
-  bg: '#F4F6F5',
+  ink: '#172554',
+  ink2: '#475569',
+  muted: '#64748B',
+  faint: '#94A3B8',
+
+  bg: '#F4F8F7',
   surface: '#FFFFFF',
-  surface2: '#F2F4F3',
-  line: '#E6E9E8',
-  lineStrong: '#D4D8D7',
+  surface2: '#F1F5F4',
+  line: '#E2E8F0',
+  lineStrong: '#CBD5E1',
 
-  green: '#1A8A57',
-  greenSoft: '#E5F7EE',
-  greenText: '#136B45',
+  green: '#15966A',
+  greenSoft: '#E3F6EE',
+  greenText: '#0E6B4B',
   amber: '#C99A12',
-  amberSoft: '#FFF6DA',
+  amberSoft: '#FFF6D9',
   amberText: '#7A5A00',
-  red: '#D13238',
+  red: '#D92D3A',
   redSoft: '#FDECEC',
   redText: '#A3212A',
-  sky: '#1D6FAE',
-  skySoft: '#E3EFFB',
-  skyText: '#11568A',
+  sky: '#2454D8',
+  skySoft: '#E8F1FC',
+  skyText: '#1E3F9E',
+  purple: '#6D4FD8',
+  purpleSoft: '#F0EBFF',
   white: '#FFFFFF',
 };
 
@@ -48,13 +53,13 @@ export type ServiceKey =
 
 /** One service, one colour: tint background, accent and readable text. */
 export const service: Record<ServiceKey, { bg: string; fg: string; text: string; label: string }> = {
-  doctor: { bg: '#DDF1EC', fg: '#128078', text: '#0B3B3A', label: 'Doctor' },
-  medicine: { bg: '#E2F5EA', fg: '#1A8A57', text: '#0E4A31', label: 'Medicine' },
-  nursing: { bg: '#ECE9FB', fg: '#6F5BC9', text: '#3A2E86', label: 'Nursing' },
-  ambulance: { bg: '#FDECEC', fg: '#D13238', text: '#A3212A', label: 'Ambulance' },
-  lab: { bg: '#E3EFFB', fg: '#1D6FAE', text: '#0E3F66', label: 'Lab test' },
+  doctor: { bg: '#E5F5F1', fg: '#12877F', text: '#06403C', label: 'Doctor' },
+  medicine: { bg: '#E8F1FC', fg: '#2454D8', text: '#172554', label: 'Medicine' },
+  nursing: { bg: '#F0EBFF', fg: '#6D4FD8', text: '#3A2A86', label: 'Nursing' },
+  ambulance: { bg: '#FDECEC', fg: '#D92D3A', text: '#A3212A', label: 'Ambulance' },
+  lab: { bg: '#E6EEFD', fg: '#2454D8', text: '#172554', label: 'Lab test' },
   blood: { bg: '#FDE8EF', fg: '#C62E57', text: '#9B1C47', label: 'Blood bank' },
-  membership: { bg: '#FFF6DA', fg: '#C99A12', text: '#7A5A00', label: 'Membership' },
+  membership: { bg: '#FFF6D9', fg: '#C99A12', text: '#7A5A00', label: 'Membership' },
 };
 
 export const font = {
@@ -67,10 +72,10 @@ export const font = {
 
 export type FontWeight = keyof typeof font;
 
-export const radius = { sm: 8, md: 12, lg: 16, xl: 20, pill: 999 };
+export const radius = { sm: 10, md: 14, lg: 18, xl: 24, pill: 999 };
 
 export const shadow = {
-  card: { boxShadow: '0px 1px 3px rgba(28, 35, 64, 0.08)' },
-  raised: { boxShadow: '0px 4px 14px rgba(28, 35, 64, 0.12)' },
-  sheet: { boxShadow: '0px -4px 20px rgba(28, 35, 64, 0.12)' },
+  card: { boxShadow: '0px 1px 2px rgba(23, 37, 84, 0.04), 0px 4px 14px rgba(23, 37, 84, 0.05)' },
+  raised: { boxShadow: '0px 6px 20px rgba(23, 37, 84, 0.10)' },
+  sheet: { boxShadow: '0px -6px 24px rgba(23, 37, 84, 0.10)' },
 };

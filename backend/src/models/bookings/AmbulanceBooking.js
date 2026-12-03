@@ -22,7 +22,7 @@ const point = { lat: Number, lng: Number }
 const ambulanceBookingSchema = new Schema(
   {
     code: { type: String, required: true, unique: true }, // LL-A-12345
-    customer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    customer: { type: Schema.Types.ObjectId, ref: 'CustomerAccount', required: true },
     status: { type: String, enum: AMBULANCE_STATUSES, default: 'searching' },
     ambulanceType: { type: String, required: true }, // AmbulanceType.code
     ambulanceTypeName: String,
@@ -44,7 +44,25 @@ const ambulanceBookingSchema = new Schema(
       address: { type: String, default: '' },
       location: point,
     },
-    distanceKm: Number, // pickup → hospital, straight line
+    distanceKm: Number, // pickup → hospital, by road (straight line when maps are off)
+    /** Pickup → hospital road route, for the booking preview and the second leg. */
+    tripRoute: {
+      polyline: String, // Google encoded polyline
+      distanceMeters: Number,
+      durationSec: Number,
+      source: { type: String, enum: ['google', 'estimate'] },
+    },
+    /** Where the driver is driving right now: to the pickup, then to the hospital. Recomputed on deviation. */
+    liveRoute: {
+      leg: { type: String, enum: ['to_pickup', 'to_hospital'] },
+      polyline: String,
+      distanceMeters: Number,
+      durationSec: Number,
+      source: { type: String, enum: ['google', 'estimate'] },
+      computedAt: Date,
+    },
+    /** Latest ETA to the current target, from the live route. */
+    eta: { minutes: Number, distanceKm: Number, at: Date },
     fare: {
       estimate: Number,
       min: Number,
@@ -62,7 +80,7 @@ const ambulanceBookingSchema = new Schema(
       amount: Number,
       discount: Number,
     },
-    driver: { type: Schema.Types.ObjectId, ref: 'User' },
+    driver: { type: Schema.Types.ObjectId, ref: 'DriverAccount' },
     driverPartner: { type: Schema.Types.ObjectId, ref: 'Partner' },
     driverSnapshot: {
       name: String,
@@ -70,17 +88,18 @@ const ambulanceBookingSchema = new Schema(
       plate: String,
       vehicleModel: String,
     },
-    driverLocation: { lat: Number, lng: Number, at: Date },
+    driverLocation: { lat: Number, lng: Number, heading: Number, at: Date },
     /** Current offer (one driver at a time). */
     offer: {
-      driver: { type: Schema.Types.ObjectId, ref: 'User' },
+      driver: { type: Schema.Types.ObjectId, ref: 'DriverAccount' },
       expiresAt: Date,
     },
     /** Every driver asked, and what happened. */
     offers: [
       {
-        driver: { type: Schema.Types.ObjectId, ref: 'User' },
-        distanceKm: Number,
+        driver: { type: Schema.Types.ObjectId, ref: 'DriverAccount' },
+        distanceKm: Number, // driver → pickup, by road when known
+        etaMinutes: Number,
         offeredAt: Date,
         response: { type: String, enum: ['accepted', 'declined', 'timeout', 'withdrawn'] },
         reason: String,

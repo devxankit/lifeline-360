@@ -66,6 +66,25 @@ APIs as React Native:
 - `svg.tsx`, `safe-area.tsx`, `AppFrame.tsx` (phone column + alert dialogs),
   plus the Plus Jakarta Sans fonts.
 
+The bottom tab bar in all three apps is the LumaBar
+(`src/components/ui/futuristic-nav.tsx`): a glass pill with a glow behind
+the active tab. Each app's `navigation/RootNavigator.tsx` passes it the tabs,
+badges and brand colours. The web version uses it in place of the mobile
+apps' flat tab bar.
+
+The Driver dashboard (`/driver`) has an enhanced web-only layout:
+`driver-app/screens/home/HomeScreen.tsx` and `DashboardParts.tsx`. It uses the same
+store data and actions as the mobile Home screen, and the sync script skips it.
+
+The Caretaker Home (Today) and Earnings tabs (`/partner`) also have an enhanced
+web-only layout: `partner-app/screens/caretaker/DashboardScreens.tsx`, with
+`DashboardParts.tsx` and `dashboardTokens.ts`, wired in `navigation/RootNavigator.tsx`.
+They use the same store data and actions as the mobile `CaretakerTodayScreen` and
+`EarningsScreen`, which are still synced as usual (the vendor tabs keep
+`EarningsScreen`). These files do not exist in the mobile app, so the sync script
+never touches them: when the mobile Today or Earnings screen changes, port the
+change into `DashboardScreens.tsx` by hand.
+
 **Keeping them in sync with the mobile apps.** After a screen changes in a
 mobile app, copy it over:
 

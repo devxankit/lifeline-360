@@ -1,5 +1,5 @@
 import { ApiError } from '../utils/ApiError.js'
-import User from '../models/auth/User.js'
+import { APP_ACCOUNT_ROLES, accountModel } from '../models/auth/accounts.js'
 import AdminUser from '../models/auth/AdminUser.js'
 import { ADMIN_ACCESS_COOKIE, verifyAccessToken } from '../services/token.service.js'
 
@@ -8,18 +8,36 @@ const bearer = (req) => {
   return header.startsWith('Bearer ') ? header.slice(7).trim() : null
 }
 
-/** Mobile-app users: `Authorization: Bearer <accessToken>`. Sets req.user and req.app. */
+/**
+ * The signed-in login account for an access token's payload, read only from
+ * that login's own collection. `acct` names it; tokens issued before the
+ * per-login collections only carry `app`, so fall back to the app's role(s).
+ */
+export async function loadAccountForToken(payload, select) {
+  const allowed = APP_ACCOUNT_ROLES[payload.app] || []
+  const roles = payload.acct ? [payload.acct] : allowed
+  if (!roles.length || roles.some((role) => !allowed.includes(role))) return null
+  for (const role of roles) {
+    const query = accountModel(role).findById(payload.sub)
+    const account = await (select ? query.select(select) : query)
+    if (account) return account
+  }
+  return null
+}
+
+/** Mobile-app users: `Authorization: Bearer <accessToken>`. Sets req.user (the login account) and req.clientApp. */
 export async function protect(req, res, next) {
   const token = bearer(req)
   if (!token) throw new ApiError(401, 'Please sign in', { code: 'UNAUTHORIZED' })
 
   const payload = verifyAccessToken(token, 'user')
-  const user = await User.findById(payload.sub)
+  const user = await loadAccountForToken(payload)
   if (!user || user.status === 'deleted') throw new ApiError(401, 'Account not found', { code: 'USER_NOT_FOUND' })
   if (user.status === 'blocked') throw new ApiError(403, 'Your account has been blocked. Contact support.', { code: 'ACCOUNT_BLOCKED' })
 
   req.user = user
   req.clientApp = payload.app
+  req.accountRole = user.role
   next()
 }
 

@@ -12,7 +12,7 @@ export const APPOINTMENT_STATUSES = ['booked', 'completed', 'no_show', 'cancelle
 const appointmentSchema = new Schema(
   {
     code: { type: String, required: true, unique: true }, // LL-D-12345
-    customer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    customer: { type: Schema.Types.ObjectId, ref: 'CustomerAccount', required: true },
     status: { type: String, enum: APPOINTMENT_STATUSES, default: 'booked' },
     doctor: { code: String, name: String, role: String, clinic: String, area: String, city: String },
     mode: { type: String, enum: ['clinic', 'video'], required: true },

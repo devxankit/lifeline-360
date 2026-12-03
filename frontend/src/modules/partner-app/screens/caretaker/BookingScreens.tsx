@@ -379,7 +379,9 @@ export function BookingDetailScreen() {
 
   const accepted = !['requested', 'declined'].includes(b.status);
   const gross = bookingGross(b.payout);
-  const directions = () => Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${b.address}, Bengaluru`)}`);
+  // Exact map point when the booking has one; otherwise the address text.
+  const directions = () =>
+    Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(b.location ? `${b.location.lat},${b.location.lng}` : b.address)}&travelmode=driving`);
   const card = { backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, padding: 14 } as const;
 
   return (

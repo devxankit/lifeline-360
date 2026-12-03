@@ -89,6 +89,11 @@ android {
     namespace "com.lifeline360.driver"
     defaultConfig {
         applicationId "com.lifeline360.driver"
+        // Google Maps SDK key from android/local.properties (MAPS_API_KEY=...) or the MAPS_API_KEY env var.
+        def localProps = new Properties()
+        def localFile = rootProject.file('local.properties')
+        if (localFile.exists()) localFile.withInputStream { localProps.load(it) }
+        manifestPlaceholders["mapsApiKey"] = localProps.getProperty('MAPS_API_KEY', System.getenv('MAPS_API_KEY') ?: '')
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1

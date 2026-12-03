@@ -1,5 +1,6 @@
 import { Alert } from '@/modules/app-kit/rn';
 import { launchCamera, launchImageLibrary, type Asset } from '@/modules/app-kit/native/image-picker';
+import { io, type Socket } from 'socket.io-client';
 import { ApiError, api, loadSession } from './client';
 import { API_URL } from './config';
 import { formFile } from '@/modules/app-kit/config';
@@ -61,6 +62,8 @@ export const partnerApi = {
   me: () => api<{ data: PartnerState }>('GET', '/partner/me').then((r) => r.data),
   updateProfile: (body: { displayName: string; city: string; area?: string; details: Record<string, any> }) =>
     api<{ data: PartnerState }>('PUT', '/partner/profile', body).then((r) => r.data),
+  /** The shop's / home base's GPS position on its own, so nearby orders can be routed to it. */
+  setLocation: (location: { lat: number; lng: number }) => api<{ data: PartnerState }>('PUT', '/partner/location', location).then((r) => r.data),
   updateBank: (body: { holder: string; bankName: string; ifsc: string; accountNumber: string }) =>
     api<{ data: PartnerState }>('PUT', '/partner/bank', body).then((r) => r.data),
   submit: () => api<{ data: PartnerState }>('POST', '/partner/submit').then((r) => r.data),
@@ -134,3 +137,36 @@ export const errorText = (e: unknown) => {
   const err = e as ApiError;
   return err?.fieldErrors ? Object.values(err.fieldErrors)[0] : err?.message || 'Something went wrong.';
 };
+
+/* ------------------------------------------------------------------ socket */
+
+let partnerSocket: Socket | null = null;
+
+/** Connects once for live vendor orders and caretaker booking offers. */
+export function connectPartnerLive(handlers: Record<string, (data: any) => void>) {
+  if (partnerSocket) {
+    partnerSocket.removeAllListeners();
+  } else {
+    partnerSocket = io(API_URL.replace(/\/api\/v1$/, ''), {
+      path: '/api/socket.io',
+      transports: ['websocket', 'polling'],
+      auth: (cb) => {
+        loadSession().then((s) => cb({ token: s?.accessToken }));
+      },
+      reconnectionDelayMax: 10000,
+    });
+  }
+  for (const [event, fn] of Object.entries(handlers)) partnerSocket.on(event, fn);
+  partnerSocket.on('connect_error', () => {
+    loadSession()
+      .then((s) => (s ? partnerApi.me() : null))
+      .catch(() => {});
+  });
+  return partnerSocket;
+}
+
+export function disconnectPartnerLive() {
+  partnerSocket?.removeAllListeners();
+  partnerSocket?.disconnect();
+  partnerSocket = null;
+}

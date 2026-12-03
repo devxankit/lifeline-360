@@ -14,3 +14,28 @@ export const etaMinutes = (km) => (km == null ? null : Math.max(2, Math.round(((
 
 export const isPoint = (p) =>
   p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180
+
+const CITY_ALIASES = {
+  bangalore: 'bengaluru',
+  'new delhi': 'delhi',
+  gurgaon: 'gurugram',
+  bombay: 'mumbai',
+  madras: 'chennai',
+  calcutta: 'kolkata',
+  mysore: 'mysuru',
+  poona: 'pune',
+}
+
+export function normalizeCity(city) {
+  const clean = String(city || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+  return CITY_ALIASES[clean] || clean
+}
+
+export function sameCity(a, b) {
+  const x = normalizeCity(a)
+  const y = normalizeCity(b)
+  return Boolean(x && y && x === y)
+}

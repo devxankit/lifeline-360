@@ -7,6 +7,8 @@ import { ApiError } from '../utils/ApiError.js'
 /** Inbox + support for whoever is signed in, in any app (/api/v1/me, Phase 10). */
 
 const appFilter = (req) => ({ user: req.user._id, app: { $in: [req.clientApp, ''] } })
+/** Support tickets belong to one login account (a person's Driver tickets never show in their User app). */
+const ticketFilter = (req) => ({ user: req.user._id, account: req.user.role })
 
 /** GET /me/notifications?before=ISO — newest first, 30 at a time, with the unread count. */
 export async function notifications(req, res) {
@@ -58,11 +60,12 @@ async function newCode() {
 }
 
 export async function createTicket(req, res) {
-  const open = await SupportTicket.countDocuments({ user: req.user._id, status: { $in: ['open', 'waiting_customer'] } })
+  const open = await SupportTicket.countDocuments({ ...ticketFilter(req), status: { $in: ['open', 'waiting_customer'] } })
   if (open >= 10) throw new ApiError(429, 'You have 10 open requests. Please wait for a reply or close one first.', { code: 'TOO_MANY_TICKETS' })
   const t = await SupportTicket.create({
     code: await newCode(),
     user: req.user._id,
+    account: req.user.role,
     app: req.clientApp,
     category: req.body.category,
     subject: req.body.subject,
@@ -75,12 +78,12 @@ export async function createTicket(req, res) {
 }
 
 export async function tickets(req, res) {
-  const list = await SupportTicket.find({ user: req.user._id }).sort({ lastMessageAt: -1 }).limit(50)
+  const list = await SupportTicket.find(ticketFilter(req)).sort({ lastMessageAt: -1 }).limit(50)
   res.json({ success: true, data: list.map(ticketOut) })
 }
 
 async function mine(req) {
-  const t = await SupportTicket.findOne({ _id: req.params.id, user: req.user._id })
+  const t = await SupportTicket.findOne({ _id: req.params.id, ...ticketFilter(req) })
   if (!t) throw new ApiError(404, 'Request not found')
   return t
 }

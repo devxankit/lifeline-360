@@ -1,11 +1,12 @@
 import React, { useEffect } from 'react';
-import { Pressable, StatusBar, View } from '@/modules/app-kit/rn';
+import { StatusBar } from '@/modules/app-kit/rn';
+import LumaBar from '@/components/ui/futuristic-nav';
 import { DefaultTheme, NavigationContainer, createNavigationContainerRef } from '@/modules/app-kit/navigation';
 import { createNativeStackNavigator } from '@/modules/app-kit/navigation';
 import { BottomTabBarProps, createBottomTabNavigator } from '@/modules/app-kit/navigation';
 import { useSafeAreaInsets } from '@/modules/app-kit/safe-area';
-import { CalendarCheck, CalendarDays, Package, ShoppingBag, TrendingUp, User } from 'lucide-react';
-import { T, colors, service } from '../ui';
+import { CalendarDays, ChartColumn, House, Package, ShoppingBag, TrendingUp, User } from 'lucide-react';
+import { colors } from '../ui';
 import { usePartnerStore } from '../store/PartnerStore';
 
 import { LoginScreen, OtpScreen, RoleSelectionScreen, SplashScreen } from '../screens/shared/AuthScreens';
@@ -27,8 +28,10 @@ import {
 import { OrderAlertScreen, OrderDetailScreen, OrderHistoryScreen, VendorOrdersScreen } from '../screens/vendor/OrderScreens';
 import { HandoverScreen, PackingScreen, RxQuoteScreen } from '../screens/vendor/FulfilScreens';
 import { CategoriesScreen, MedicineFormScreen, VendorCatalogueScreen } from '../screens/vendor/CatalogueScreens';
-import { BookingDetailScreen, CaretakerRequestsScreen, CaretakerTodayScreen, RequestAlertScreen } from '../screens/caretaker/BookingScreens';
+import { BookingDetailScreen, CaretakerRequestsScreen, RequestAlertScreen } from '../screens/caretaker/BookingScreens';
 import { ActiveServiceScreen, AvailabilityScreen, CheckInScreen, CompleteServiceScreen, RatingsScreen, ServicesRatesScreen } from '../screens/caretaker/ShiftScreens';
+import { CaretakerEarningsScreen, CaretakerHomeScreen } from '../screens/caretaker/DashboardScreens';
+import { P } from '../screens/caretaker/dashboardTokens';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -49,14 +52,24 @@ const VENDOR_TABS: TabDef[] = [
   { name: 'VendorProfile', label: 'Profile', Icon: User, component: ProfileScreen },
 ];
 
+/**
+ * Web: Today and Earnings use the enhanced dashboards (DashboardScreens.tsx) over the
+ * same store data as the mobile CaretakerTodayScreen / EarningsScreen.
+ */
 const CARETAKER_TABS: TabDef[] = [
-  { name: 'CaretakerToday', label: 'Today', Icon: CalendarDays, component: CaretakerTodayScreen },
-  { name: 'CaretakerRequests', label: 'Bookings', Icon: CalendarCheck, component: CaretakerRequestsScreen },
-  { name: 'CaretakerEarnings', label: 'Earnings', Icon: TrendingUp, component: EarningsScreen },
+  { name: 'CaretakerToday', label: 'Today', Icon: House, component: CaretakerHomeScreen },
+  { name: 'CaretakerRequests', label: 'Bookings', Icon: CalendarDays, component: CaretakerRequestsScreen },
+  { name: 'CaretakerEarnings', label: 'Earnings', Icon: ChartColumn, component: CaretakerEarningsScreen },
   { name: 'CaretakerProfile', label: 'Profile', Icon: User, component: ProfileScreen },
 ];
 
-function PartnerTabBar({ state, navigation, tabs, activeColor }: BottomTabBarProps & { tabs: TabDef[]; activeColor: string }) {
+type TabBarLook = { activeColor: string; glowFrom: string; inactiveColor?: string; indicator?: 'glow' | 'soft'; indicatorColor?: string; className?: string };
+
+/**
+ * Web: floating pill (LumaBar). Vendor: glow behind the active tab; caretaker: soft
+ * lavender pill. Same tabs, badges and behaviour as the app.
+ */
+function PartnerTabBar({ state, navigation, tabs, activeColor, glowFrom, inactiveColor = colors.muted, indicator, indicatorColor, className }: BottomTabBarProps & TabBarLook & { tabs: TabDef[] }) {
   const insets = useSafeAreaInsets();
   const { orders, bookings } = usePartnerStore();
   const badges: Record<string, number> = {
@@ -64,45 +77,37 @@ function PartnerTabBar({ state, navigation, tabs, activeColor }: BottomTabBarPro
     CaretakerRequests: bookings.filter((b) => b.status === 'requested').length,
   };
   return (
-    <View style={{ flexDirection: 'row', backgroundColor: colors.white, borderTopWidth: 1, borderTopColor: colors.line, paddingBottom: Math.max(insets.bottom, 8), paddingTop: 8 }}>
-      {state.routes.map((route, index) => {
+    <LumaBar
+      placement="inline"
+      ariaLabel="Lifeline 360 Partner"
+      active={state.index}
+      bottomInset={insets.bottom}
+      className={className}
+      indicator={indicator}
+      indicatorColor={indicatorColor}
+      glowFrom={glowFrom}
+      glowTo={activeColor}
+      activeColor={activeColor}
+      inactiveColor={inactiveColor}
+      hoverColor={activeColor}
+      items={state.routes.map((route, index) => {
         const tab = tabs.find((t) => t.name === route.name) ?? tabs[0];
         const focused = state.index === index;
-        const badge = badges[route.name] ?? 0;
-        return (
-          <Pressable
-            key={route.key}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: focused }}
-            accessibilityLabel={tab.label}
-            onPress={() => {
-              const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-              if (!focused && !event.defaultPrevented) navigation.navigate(route.name);
-            }}
-            style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: 2 }}>
-            {focused ? <View style={{ position: 'absolute', top: -8, width: 28, height: 3, borderBottomLeftRadius: 3, borderBottomRightRadius: 3, backgroundColor: activeColor }} /> : null}
-            <View>
-              <tab.Icon size={22} color={focused ? activeColor : colors.muted} strokeWidth={focused ? 2.2 : 1.8} />
-              {badge ? (
-                <View style={{ position: 'absolute', top: -4, right: -9, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: colors.red, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 }}>
-                  <T w="bold" size={9.5} color={colors.white}>
-                    {badge}
-                  </T>
-                </View>
-              ) : null}
-            </View>
-            <T w={focused ? 'bold' : 'semibold'} size={11} color={focused ? activeColor : colors.muted}>
-              {tab.label}
-            </T>
-          </Pressable>
-        );
+        return { key: route.key, label: tab.label, badge: badges[route.name] ?? 0, icon: <tab.Icon size={22} strokeWidth={focused ? 2.2 : 1.8} /> };
       })}
-    </View>
+      onSelect={(index) => {
+        const route = state.routes[index];
+        const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+        if (state.index !== index && !event.defaultPrevented) navigation.navigate(route.name);
+      }}
+    />
   );
 }
 
-const renderVendorTabBar = (p: BottomTabBarProps) => <PartnerTabBar {...p} tabs={VENDOR_TABS} activeColor={colors.green} />;
-const renderCaretakerTabBar = (p: BottomTabBarProps) => <PartnerTabBar {...p} tabs={CARETAKER_TABS} activeColor={service.nursing.fg} />;
+const renderVendorTabBar = (p: BottomTabBarProps) => <PartnerTabBar {...p} tabs={VENDOR_TABS} activeColor={colors.green} glowFrom="#34E38E" />;
+const renderCaretakerTabBar = (p: BottomTabBarProps) => (
+  <PartnerTabBar {...p} tabs={CARETAKER_TABS} activeColor={P.purple} glowFrom={P.purple} inactiveColor={P.muted} indicator="soft" indicatorColor={P.purpleSoft} className="bg-[#F5F7FA]" />
+);
 
 function VendorTabs() {
   return (
@@ -153,9 +158,23 @@ const TAB_GROUPS = { VendorTabs: VENDOR_TABS.map((t) => t.name), CaretakerTabs: 
 
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: colors.bg, primary: colors.teal } };
 
+const PUBLIC_PARTNER_ROUTES = new Set(['Splash', 'Login', 'Otp', 'RoleSelection']);
+function PartnerAuthWatcher() {
+  const { hydrated, session } = usePartnerStore();
+  useEffect(() => {
+    if (!hydrated || session.isLoggedIn || !navigationRef.isReady()) return;
+    const current = navigationRef.getCurrentRoute()?.name;
+    if (current && !PUBLIC_PARTNER_ROUTES.has(current)) {
+      navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+    }
+  }, [hydrated, session.isLoggedIn]);
+  return null;
+}
+
 export default function RootNavigator() {
   return (
     <NavigationContainer ref={navigationRef} theme={theme} onReady={syncStatusBar} onStateChange={syncStatusBar} linking={LINKING}>
+      <PartnerAuthWatcher />
       <AlertWatcher />
       <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }} initialRouteName="Splash" tabGroups={TAB_GROUPS}>
         <Stack.Screen name="Splash" component={SplashScreen} options={{ animation: 'fade' }} />

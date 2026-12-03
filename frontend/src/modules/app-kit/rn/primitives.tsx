@@ -295,6 +295,10 @@ export const Pressable = forwardRef<HTMLDivElement, AnyProps>(
         onClick={(e) => {
           // Only the innermost pressable handles a press, like on the phone.
           e.stopPropagation()
+          // A mouse/touch press shouldn't leave the keyboard focus ring behind
+          // (keyboard presses arrive via onKeyDown and keep focus).
+          if (e.detail > 0 && document.activeElement === e.currentTarget)
+            e.currentTarget.blur()
           if (disabled) return
           if (longFired.current) {
             longFired.current = false
