@@ -7,6 +7,7 @@ import compression from 'compression'
 import cookieParser from 'cookie-parser'
 
 import { env, isProduction } from './config/env.js'
+import { ensureDB } from './config/db.js'
 import routes from './routes/index.js'
 import { apiLimiter } from './middleware/rateLimiter.js'
 import { sanitizeRequest } from './middleware/sanitize.js'
@@ -68,6 +69,17 @@ app.use('/uploads', express.static('public/uploads'))
 app.get('/', (req, res) => {
   res.json({ message: 'API server is running' })
 })
+// Serverless only: connect to MongoDB on demand (server.js does it at startup elsewhere).
+if (process.env.VERCEL) {
+  app.use(async (req, res, next) => {
+    try {
+      await ensureDB()
+      next()
+    } catch (err) {
+      next(err)
+    }
+  })
+}
 app.use('/api', apiLimiter, routes)
 
 // --- Error handling (must be last) ---

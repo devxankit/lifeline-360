@@ -30,3 +30,26 @@ export async function connectDB() {
     process.exit(1)
   }
 }
+
+let pending = null
+
+/**
+ * Serverless hosts (Vercel) load app.js without running server.js, so nothing
+ * connects the database. This connects on first use and reuses the connection
+ * across warm invocations. It throws instead of exiting the process.
+ */
+export function ensureDB() {
+  if (mongoose.connection.readyState === 1) return Promise.resolve()
+  if (!pending) {
+    mongoose.set('bufferCommands', false)
+    pending = mongoose
+      .connect(env.mongodbUri, { serverSelectionTimeoutMS: 10000 })
+      .then(() => {})
+      .catch((error) => {
+        pending = null
+        console.error(`❌ MongoDB connection error: ${error.message}`)
+        throw error
+      })
+  }
+  return pending
+}
