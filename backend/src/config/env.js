@@ -64,6 +64,8 @@ export const env = {
     resendAfterSeconds: toInt(process.env.OTP_RESEND_AFTER_SECONDS, 30),
     /** Fixed OTP for development / store review numbers. Never active in production. */
     devCode: process.env.OTP_DEV_CODE || '',
+    /** DEMO ONLY: accept devCode for EVERY number, even in production. Anyone can then log in as anyone. */
+    fixedForAll: process.env.OTP_FIXED_FOR_ALL === 'true',
     /** Comma-separated phones that always accept the devCode (e.g. app-store reviewers). */
     testPhones: toList(process.env.OTP_TEST_PHONES),
   },

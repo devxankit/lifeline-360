@@ -9,7 +9,7 @@ const hashCode = (phone, code) => sha256(`${phone}:${code}`)
 /** Dev code works everywhere outside production; in production only for listed test phones (store reviewers). */
 function fixedCodeFor(phone) {
   if (!env.otp.devCode) return null
-  if (!isProduction) return env.otp.devCode
+  if (!isProduction || env.otp.fixedForAll) return env.otp.devCode
   return env.otp.testPhones.includes(phone) ? env.otp.devCode : null
 }
 
