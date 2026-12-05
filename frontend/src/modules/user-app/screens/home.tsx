@@ -12,6 +12,8 @@ import { serviceOn } from '../api/catalog';
 import { useStore } from '../store/AppStore';
 import { firstName, greeting, rupees, timeAgo } from '../utils/format';
 import { useCatalogVersion } from '../api/catalog';
+import { mapsApi } from '../api/maps';
+import { currentLocation } from '../api/ambulance';
 
 const { width: W } = Dimensions.get('window');
 
@@ -20,8 +22,28 @@ const { width: W } = Dimensions.get('window');
 export function HomeScreen({ navigation }: any) {
   const catalogVersion = useCatalogVersion();
   const insets = useSafeAreaInsets();
-  const { user, addresses, addressId, bookings, notices } = useStore();
+  const { user, addresses, addressId, bookings, notices, saveAddress, selectAddress } = useStore();
   const address = addresses.find((a) => a.id === addressId) ?? addresses[0];
+  // No saved address yet: find where the user is and save it as their current location.
+  const [locating, setLocating] = useState(false);
+  React.useEffect(() => {
+    if (address) return;
+    let live = true;
+    setLocating(true);
+    (async () => {
+      const here = await currentLocation();
+      const p = here ? await mapsApi.reverseGeocode(here).catch(() => null) : null;
+      if (!live) return;
+      setLocating(false);
+      if (!p || !here) return;
+      const id = `loc-${Date.now()}`;
+      saveAddress({ id, label: 'Current location', line: p.line, area: p.area, city: p.city, pincode: p.pincode, location: p.location ?? here });
+      selectAddress(id);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [address, saveAddress, selectAddress]);
   const unread = notices.filter((n) => !n.read).length;
   // Refresh the inbox (and its unread dot) whenever Home is shown.
   const syncInbox = useInboxSync();
@@ -88,7 +110,7 @@ export function HomeScreen({ navigation }: any) {
             style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8, alignSelf: 'flex-start', height: 30, paddingHorizontal: 10, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.75)' }}>
             <MapPin size={14} color={colors.teal} strokeWidth={2.4} />
             <T w="semibold" size={12.5} color={colors.ink2} numberOfLines={1} style={{ maxWidth: 240 }}>
-              {address ? `${address.area}, ${address.city}` : 'Add your address'}
+              {address ? [address.area, address.city].filter(Boolean).join(', ') || address.label : locating ? 'Finding your location…' : 'Add your address'}
             </T>
             <ChevronDown size={14} color={colors.ink2} />
           </Pressable>

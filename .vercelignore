@@ -1,0 +1,11 @@
+/user-app
+/driver-app
+/partner-app
+/docs
+/tools
+/backend/backups
+/backend/logs
+/frontend/dist
+/frontend/dist-smoke
+node_modules
+.env

@@ -13,7 +13,6 @@ import {
   Globe,
   HandCoins,
   HeartHandshake,
-  Inbox,
   LayoutDashboard,
   LifeBuoy,
   Map as MapIcon,
@@ -60,7 +59,6 @@ export const NAV_GROUPS = [
       { to: 'catalog', label: 'Catalogue', icon: BookOpen, permission: 'catalog.view' },
       { to: 'hospitals', label: 'Hospitals & blood banks', icon: MapIcon, permission: 'catalog.view' },
       { to: 'membership', label: 'Membership', icon: Crown, permission: 'membership.view' },
-      { to: 'zones', label: 'Zones & service areas', icon: Globe, permission: 'settings.view' },
     ],
   },
   {
@@ -76,7 +74,6 @@ export const NAV_GROUPS = [
     items: [
       { to: 'website', label: 'Website CMS', icon: Globe, permission: 'content.view' },
       { to: 'app-content', label: 'App content', icon: Smartphone, permission: 'content.view' },
-      { to: 'enquiries', label: 'Enquiries & leads', icon: Inbox, permission: 'enquiries.view' },
       { to: 'notifications', label: 'Notifications', icon: Bell, permission: 'notifications.view' },
       { to: 'support', label: 'Support', icon: LifeBuoy, permission: 'support.view' },
       { to: 'reports', label: 'Reports', icon: BarChart3, permission: 'reports.view' },

@@ -48,11 +48,8 @@ type State = {
 const INITIAL: State = {
   onboarded: false,
   user: null,
-  addresses: [
-    { id: 'a1', label: 'Home', line: '12th Main, HAL 2nd Stage', area: 'Indiranagar', city: 'Bengaluru', pincode: '560038' },
-    { id: 'a2', label: 'Parents', line: '4th Cross, 9th Block', area: 'Jayanagar', city: 'Bengaluru', pincode: '560069' },
-  ],
-  addressId: 'a1',
+  addresses: [],
+  addressId: null,
   family: [
     { id: 'f1', name: 'Vikram Rao', relation: 'Spouse', age: '36', gender: 'Male' },
     { id: 'f2', name: 'K. Raghavan', relation: 'Father', age: '68', gender: 'Male' },
@@ -68,6 +65,15 @@ const INITIAL: State = {
 };
 
 const KEY = 'lifeline360.user.v1';
+
+/** Earlier builds seeded two made-up Bengaluru addresses; remove them from saved state. */
+const SAMPLE_ADDRESS_LINES: Record<string, string> = { a1: '12th Main, HAL 2nd Stage', a2: '4th Cross, 9th Block' };
+function dropSampleAddresses(s: State): State {
+  const addresses = (s.addresses ?? []).filter((a) => SAMPLE_ADDRESS_LINES[a.id] !== a.line);
+  if (addresses.length === (s.addresses ?? []).length) return s;
+  const addressId = addresses.some((a) => a.id === s.addressId) ? s.addressId : addresses[0]?.id ?? null;
+  return { ...s, addresses, addressId };
+}
 
 /** Seed history so a fresh demo account does not look empty. */
 function seedBookings(): Booking[] {
@@ -154,7 +160,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     Promise.all([AsyncStorage.getItem(KEY), loadSession()])
       .then(([raw, session]) => {
-        const saved = raw ? { ...INITIAL, ...JSON.parse(raw) } : INITIAL;
+        const saved = raw ? dropSampleAddresses({ ...INITIAL, ...JSON.parse(raw) }) : INITIAL;
         // Signed in only while the server session exists (older demo builds stored just the phone).
         setState(session ? saved : { ...saved, user: null });
       })
